@@ -1,5 +1,5 @@
-import React,{useEffect,useState} from 'react';
-import {loadChannelStyle,saveChannelStyle} from './channelStyle.js';
+import React,{useEffect,useRef,useState} from 'react';
+import {brandKitPath,loadLegacyChannelStyle,saveBrandKit} from './channelStyle.js';
 
 const layouts={auto:['Auto','Автоматичний вибір макета'],smart:['Fill Screen','Основне відео заповнює кадр'],crop:['Center Crop','Центральна частина кадру'],blur:['Blurred Sides','Основне відео на розмитому фоні'],gameplay:['Split Screen','Основне відео зверху, додаткове знизу']};
 const textModes={none:'No Text',subtitles:'Subtitles',static_hook:'Static Hook',hook_subtitles:'Hook + Subtitles',custom:'Custom Text'};
@@ -25,27 +25,77 @@ export function LayoutPreview({form,thumbnail,video}) {
   </div><figcaption>Preview only · {layouts[form.preset]?.[1]}. Остаточне кадрування перевіряється після рендера.</figcaption></figure>;
 }
 
-export default function CompositionControls({form,set,backgrounds=[],channels=[],thumbnail,video}) {
+export default function CompositionControls({form,set,api,backgrounds=[],channels=[],thumbnail,video}) {
   const [assets,setAssets]=useState([]);
-  const [profileSaved,setProfileSaved]=useState(false);
+  const [kit,setKit]=useState(null);
+  const [kitMessage,setKitMessage]=useState('');
+  const [savingKit,setSavingKit]=useState(false);
+  const channel=form.publish_channel;
+  const mode=form.mode;
+  const selection=useRef(null);
+  selection.current=`${channel}/${mode}`;
+  const activeKit=kit && kit.channel===channel && kit.mode===mode ? kit : null;
   const captions=form.caption_appearance || {};
   const setCaption=(key,value)=>set('caption_appearance',{...captions,[key]:value});
   useEffect(()=>{fetch('/api/library').then(r=>r.ok?r.json():[]).then(setAssets).catch(()=>{});},[]);
+  useEffect(()=>{
+    if(!channel)return;
+    const request=new AbortController();
+    api(brandKitPath(channel,mode),{signal:request.signal}).then(setKit).catch(error=>{
+      if(!request.signal.aborted)setKitMessage(error.message);
+    });
+    return ()=>request.abort();
+  },[api,channel,mode]);
+
+  function applyStyle() {
+    const settings=activeKit.revision?activeKit.settings:loadLegacyChannelStyle(channel);
+    for(const [key,value] of Object.entries(settings)) {
+      if (['intro','outro'].includes(key) && (mode!=='longs'||form.silence_removal)) continue;
+      if (key==='audio_mode' && value==='voiceover' && form.workflow==='compilation') continue;
+      set(key,value);
+    }
+    set('brand_kit_revision',activeKit.revision||null);
+    setKitMessage(activeKit.revision?`Застосовано ревізію ${activeKit.revision}.`:'Застосовано стиль із цього браузера.');
+  }
+
+  async function saveStyle() {
+    const context=selection.current;
+    setSavingKit(true);
+    setKitMessage('');
+    try {
+      const settings=Object.fromEntries(activeKit.fields.filter(key=>form[key]!==undefined).map(key=>[key,form[key]]));
+      const saved=await saveBrandKit(api,activeKit,settings);
+      if(selection.current!==context)return;
+      setKit(saved);
+      set('brand_kit_revision',saved.revision);
+      setKitMessage(`Ревізію ${saved.revision} збережено на сервері.`);
+    } catch(error) {
+      setKitMessage(error.message);
+    } finally {
+      setSavingKit(false);
+    }
+  }
+
   return <section className="composition-controls"><div className="grid">
-    <label>Канал / профіль<select value={form.publish_channel||''} onChange={e=>{
+    <label>Канал / профіль<select disabled={savingKit} value={channel||''} onChange={e=>{
       const channel=channels.find(c=>c.id===e.target.value);set('publish_channel',channel?.id||null);set('publish_automatic',false);
-      setProfileSaved(false);
+      set('brand_kit_revision',null);
+      setKitMessage('');
       if(channel?.preferences?.metadata_language)set('metadata_language',channel.preferences.metadata_language);
       if(channel?.preferences?.editing_preset)set('preset',channel.preferences.editing_preset);
-      if(channel) for (const [key,value] of Object.entries(loadChannelStyle(channel.id))) {
-        if (['intro','outro'].includes(key) && (form.mode!=='longs'||form.silence_removal)) continue;
-        if (key==='audio_mode' && value==='voiceover' && form.workflow==='compilation') continue;
-        set(key,value);
-      }
     }}><option value="">Без публікації · ручний перегляд</option>{channels.map(c=><option key={c.id} value={c.id}>{c.preferences?.profile_name||c.title} · {c.preferences?.metadata_language||'auto'}</option>)}</select></label>
-    {form.publish_channel&&<div>
-      <button type="button" onClick={()=>{saveChannelStyle(form.publish_channel,form);setProfileSaved(true);}}>Зберегти стиль каналу</button>
-      {profileSaved&&<small role="status">Стиль збережено в цьому браузері.</small>}
+    {channel&&<div>
+      {activeKit && <>
+        {(activeKit.revision>0 || Object.keys(loadLegacyChannelStyle(channel)).length>0) &&
+          <button type="button" disabled={savingKit} onClick={applyStyle}>
+            {activeKit.revision?`Застосувати стиль · ревізія ${activeKit.revision}`:'Завантажити стиль із цього браузера'}
+          </button>}
+        <button type="button" onClick={saveStyle}
+          disabled={savingKit || (activeKit.revision>0 && form.brand_kit_revision!==activeKit.revision)}>
+          Зберегти стиль каналу · {mode==='longs'?'Longs':'Shorts'}
+        </button>
+      </>}
+      {kitMessage&&<small role="status">{kitMessage}</small>}
     </div>}
     <label>Текст<select value={form.text_mode||(form.captions?'subtitles':'none')} onChange={e=>{set('text_mode',e.target.value);set('captions',['subtitles','hook_subtitles'].includes(e.target.value));if(['none','subtitles'].includes(e.target.value))set('hook','');}}>{Object.entries(textModes).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
     {(form.captions || form.text_mode==='subtitles' || form.text_mode==='hook_subtitles' || form.caption_style==='captions_off') && <label>Стиль субтитрів

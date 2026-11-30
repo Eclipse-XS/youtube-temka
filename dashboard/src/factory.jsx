@@ -25,10 +25,10 @@ import AssetLibrary from "./factory/AssetLibrary.jsx";
 async function api(path, options = {}) {
   const response = await fetch("/api" + path, {
     ...options,
-    headers:
-      options.body instanceof FormData
-        ? {}
-        : { "Content-Type": "application/json" },
+    headers: {
+      ...(options.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
+      ...options.headers,
+    },
   });
   const body = response.headers
     .get("content-type")
@@ -433,6 +433,15 @@ function App() {
                   <p className="warning">Відбір або назва потребує редакторської перевірки. Перевірте уривок і назву перед схваленням; автоматична публікація таких уривків очікує схвалення.</p>
                 )}
                 {chosen.error && <p className="error">{chosen.error}</p>}
+                {!!chosen.result.previous_timeline_outputs?.length && (
+                  <div className="actions">
+                    {chosen.result.previous_timeline_outputs.map((output) => (
+                      <a key={output.name} download href={`/api/jobs/${chosen.id}/files/${encodeURIComponent(output.name)}`}>
+                        Завантажити попередній експорт · {output.title || output.name}
+                      </a>
+                    ))}
+                  </div>
+                )}
                 {chosen.state==='REVIEW' && chosen.result.edit_plan && <EditPlan
                   key={chosen.id+':'+chosen.result.edit_plan.revision}
                   job={chosen} api={api} post={post} act={act} onSaved={refresh}/>}

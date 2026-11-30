@@ -1,5 +1,6 @@
 import asyncio
 from contextlib import asynccontextmanager
+from hashlib import sha256
 import hmac
 import json
 import os
@@ -9,11 +10,12 @@ import time
 import uuid
 import re
 import mimetypes
-from typing import Literal
-from fastapi import FastAPI, Request, HTTPException, UploadFile, File, Form
+from typing import Annotated, Literal
+from fastapi import FastAPI, Request, HTTPException, UploadFile, File, Form, Header
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from . import config, store, media
+from .brand_kits import apply_kit, router as brand_kits_router
 from .models import JobRequest, TimelineCaptionTrack, TimelineCard, TimelineEffect, TimelineHook, TimelineSound
 from .resources import preflight, usage
 
@@ -43,6 +45,7 @@ async def lifespan(app):
 
 
 app=FastAPI(title='AI Content Factory',lifespan=lifespan)
+app.include_router(brand_kits_router)
 
 
 def drive_is_configured():
@@ -309,6 +312,7 @@ def preflight_job(body: JobRequest):
     from .signals import MAX_WINDOWS, WINDOW_SECONDS
     from .timeline import story_part_count
 
+    body = apply_kit(body)
     sources = body.sources or [CompilationSource(source=body.source,start=body.start,end=body.end)]
     checked = []
     for index, item in enumerate(sources,1):
@@ -364,11 +368,32 @@ def preflight_job(body: JobRequest):
 
 
 @app.post('/api/jobs',status_code=201)
-def create(body:JobRequest):
+def create(
+    body: JobRequest,
+    idempotency_key: Annotated[str | None, Header(pattern=r'^[A-Za-z0-9._:-]{1,128}$')] = None,
+):
+    choose_background = body.background_mode == 'random' or (body.background_category and body.background_mode == 'auto')
+    submission = None
+    if idempotency_key is not None:
+        # Validate omitted defaults as well so they hash like explicit values of the same type.
+        request = JobRequest.model_validate(body.model_dump()).model_dump(mode='json')
+        if choose_background:
+            request['background'] = None
+        if body.publish_channel:
+            request['metadata_preferences'] = {}
+        fingerprint = sha256(json.dumps(request, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        submission = (idempotency_key, fingerprint)
+        try:
+            existing = store.submitted_job(*submission)
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from None
+        if existing is not None:
+            return existing
+    body = apply_kit(body)
     body.asr_model=body.asr_model or config.ASR_MODEL
     body.llm_model=body.llm_model or config.MODEL
     if body.publish_channel:body.metadata_preferences=store.preferences(body.publish_channel)
-    if body.background_mode=='random' or (body.background_category and body.background_mode=='auto'):
+    if choose_background:
         import random
         from .library import entries
         choices=[a['name'] for a in entries() if a['kind']=='backgrounds' and a['availability']=='AVAILABLE' and (not body.background_category or a['category']==body.background_category)]
@@ -400,7 +425,7 @@ def create(body:JobRequest):
         preflight()
     except RuntimeError as error:
         raise HTTPException(409,str(error)) from None
-    try:return store.create(body.model_dump())
+    try:return store.create(body.model_dump(), submission=submission)
     except ValueError as error:raise HTTPException(409,str(error)) from None
 
 
@@ -722,9 +747,11 @@ def claim(body:Worker):
     store.heartbeat(body.worker,body.resources)
     claimed=store.claim(body.worker,remote=True)
     if claimed:
+        result=claimed['job']['result']
+        if result.get('delivery_plan') is not None or result.get('cloud_verified'):
+            return claimed
         from .assets import manifest
         try:
-            result=claimed['job']['result']
             timeline=result.get('render_timeline')
             revision=timeline['revision'] if timeline else None
             if 'asset_manifest' not in result or result.get('asset_timeline_revision')!=revision:
@@ -766,14 +793,16 @@ def checkpoint(jid:str,body:Checkpoint):
     if body.state and body.state not in states:
         raise HTTPException(422,'Invalid worker state')
     try:
+        if body.state=='READY':
+            # Register a verified package while the lease can still be retried.
+            from .retention import register
+            store.update(jid,body.lease,result=body.result)
+            register(store.get(jid))
         store.update(jid,**body.model_dump())
     except InterruptedError:
         raise HTTPException(409,'Worker lease lost or job cancelled') from None
     except ValueError as error:
         raise HTTPException(422,str(error)) from None
-    if body.state=='READY':
-        from .retention import register
-        register(store.get(jid))
     return {'ok':True}
 
 

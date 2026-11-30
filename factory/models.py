@@ -212,6 +212,7 @@ class JobRequest(BaseModel):
     captions: bool = True
     save_drive: bool = True
     publish_channel: str | None = Field(default=None,pattern=r'^[A-Za-z0-9_-]{1,100}$')
+    brand_kit_revision: int | None = Field(default=None, ge=1)
     publish_automatic: bool = False
     intervals: list[tuple[float,float]] = Field(default_factory=list, max_length=30)
 

@@ -76,8 +76,10 @@ def main():
                 if claim:
                     from .assets import sync
                     try:
-                        assets=sync(client,claim.get('assets',[]),lambda:pipeline.store.update(claim['job']['id'],claim['lease']))
-                        pipeline.process(claim,assets=assets)
+                        result=claim['job']['result']
+                        delivery_only=result.get('delivery_plan') is not None or result.get('cloud_verified')
+                        assets=None if delivery_only else sync(client,claim.get('assets',[]),lambda:pipeline.store.update(claim['job']['id'],claim['lease']))
+                        pipeline.process(claim,assets=assets,remote=True)
                     except InterruptedError:pass
                     except (httpx.HTTPError,ValueError,OSError,RuntimeError):
                         try:pipeline.store.update(claim['job']['id'],claim['lease'],state='BLOCKED',error='Worker asset synchronization failed; check the approved library, connection and cache budget, then retry.')

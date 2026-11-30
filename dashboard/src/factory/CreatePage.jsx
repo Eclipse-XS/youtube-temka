@@ -63,6 +63,7 @@ function loadDefaults(settings) {
       hook: "",
       source_attribution: "",
       publish_automatic: false,
+      brand_kit_revision: null,
     };
   } catch {
     return { ...initial, save_drive: !!settings?.drive_configured };
@@ -181,6 +182,7 @@ export default function CreatePage({
     [primary, setPrimary] = useState({}),
     [plan, setPlan] = useState(null);
   const submission = useRef(false);
+  const pendingSubmission = useRef(null);
   const nextSource = useRef(2);
   const compilation = form.workflow === 'compilation';
   const story = form.workflow === 'story';
@@ -195,6 +197,7 @@ export default function CreatePage({
       ...v,
       workflow,
       mode:workflow==='compilation'?'longs':'shorts',
+      brand_kit_revision:null,
       destination:workflow==='compilation'?'video':'youtube_shorts',
       preset:'auto',
       count:workflow==='compilation'?20:5,
@@ -289,8 +292,10 @@ export default function CreatePage({
       ? [{...primary,source,source_id:'source-1',start:form.start,end:form.end}, ...additional.map(({exclusions,...item})=>
         ({...item,source:item.source.trim(),exclude:parseRanges(exclusions)}))]
       : [];
+    const choosesBackground = form.background_mode === 'random' ||
+      (form.background_mode === 'auto' && form.background_category);
     return {...form,source,sources,intervals:ranges,
-      background:compilation||form.background_mode==='none'?null:background,
+      background:compilation||form.background_mode==='none'||choosesBackground?null:background,
       background_mode:compilation?'none':form.background_mode};
   };
   const checkPlan = async (request) => {
@@ -306,8 +311,10 @@ export default function CreatePage({
     try {
       await act(async () => {
         const request = buildRequest();
-        const checked = plan?.ready && plan.requestKey === JSON.stringify(request);
-        if ((story || compilation || gameplay) && !checked && !(await checkPlan(request)).ready) return;
+        const payload = JSON.stringify(request);
+        const retrying = pendingSubmission.current?.payload === payload;
+        const checked = plan?.ready && plan.requestKey === payload;
+        if ((story || compilation || gameplay) && !checked && !retrying && !(await checkPlan(request)).ready) return;
         const {
           source,
           rights_confirmed,
@@ -328,8 +335,18 @@ export default function CreatePage({
             JSON.stringify(preferences),
           );
         } catch {}
-        const job = await post("/jobs", request);
+        if (!retrying) {
+          const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+          const key = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+          pendingSubmission.current = { payload, key };
+        }
+        const job = await api("/jobs", {
+          method: "POST",
+          headers: { "Idempotency-Key": pendingSubmission.current.key },
+          body: payload,
+        });
         await onCreated(job);
+        pendingSubmission.current = null;
       });
     } finally {
       submission.current = false;
@@ -452,7 +469,7 @@ export default function CreatePage({
             <datalist id="compilation-durations"><option value="15"/><option value="20"/><option value="30"/></datalist>
           </label>}
         </div>}
-        <CompositionControls form={form} set={set} backgrounds={backgrounds} channels={settings?.channels||[]} thumbnail={metadata?.thumbnail} video={form.source.startsWith('upload:')?'/api/source-preview/'+form.source.slice(7):null}/>
+        <CompositionControls form={form} set={set} api={api} backgrounds={backgrounds} channels={settings?.channels||[]} thumbnail={metadata?.thumbnail} video={form.source.startsWith('upload:')?'/api/source-preview/'+form.source.slice(7):null}/>
         {!story && <div className="grid">
           <label>Відбір фрагментів
             <select value={form.ranking_profile || 'general_highlights'} onChange={(e)=>set('ranking_profile',e.target.value)}>

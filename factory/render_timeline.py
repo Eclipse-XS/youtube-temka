@@ -266,6 +266,9 @@ def build(candidates, request, source_limits, revision, target_duration=None):
     timeline = {'schema_version': SCHEMA_VERSION, 'revision': revision, 'events': events,
                 'source_limits': {key: round(end * 1000) for key, end in source_limits.items()},
                 'segments': segments, 'duration_ms': position}
+    if request.brand_kit_revision is not None:
+        timeline['brand_kit'] = {'channel': request.publish_channel, 'mode': request.mode,
+                                 'revision': request.brand_kit_revision}
     if target_duration is not None:
         timeline['target_duration_ms'] = round(target_duration * 1000)
     return timeline

@@ -19,6 +19,8 @@ def connect():
             result TEXT NOT NULL DEFAULT '{}', error TEXT,
             worker TEXT, lease TEXT, seen REAL, created REAL NOT NULL,
             stage TEXT, current REAL, total REAL, cancelled INTEGER DEFAULT 0)''')
+        db.execute('''CREATE TABLE IF NOT EXISTS job_submissions (
+            key TEXT PRIMARY KEY NOT NULL, fingerprint TEXT NOT NULL, job TEXT NOT NULL)''')
         db.execute('''CREATE TABLE IF NOT EXISTS workers (
             id TEXT PRIMARY KEY, seen REAL NOT NULL, resources TEXT NOT NULL)''')
         db.execute('''CREATE TABLE IF NOT EXISTS channels (
@@ -72,6 +74,9 @@ def connect():
             job TEXT NOT NULL, at REAL NOT NULL, state TEXT NOT NULL, detail TEXT)''')
         db.execute('''CREATE TABLE IF NOT EXISTS factory_settings (
             key TEXT PRIMARY KEY, value TEXT NOT NULL)''')
+        db.execute('''CREATE TABLE IF NOT EXISTS brand_kits (
+            channel TEXT NOT NULL, mode TEXT NOT NULL, revision INTEGER NOT NULL,
+            settings TEXT NOT NULL, created REAL NOT NULL, PRIMARY KEY(channel,mode,revision))''')
         yield db
 
 
@@ -92,16 +97,36 @@ def decode(row,db=None):
     return item
 
 
-def create(request):
+def _submitted_job(db, key, fingerprint):
+    row = db.execute('SELECT fingerprint,job FROM job_submissions WHERE key=?', (key,)).fetchone()
+    if row is None:
+        return None
+    if row['fingerprint'] != fingerprint:
+        raise ValueError('This submission key was already used for a different job request')
+    return decode(db.execute('SELECT * FROM jobs WHERE id=?', (row['job'],)).fetchone(), db)
+
+
+def submitted_job(key, fingerprint):
+    with connect() as db:
+        return _submitted_job(db, key, fingerprint)
+
+
+def create(request, *, submission=None):
     jid = uuid.uuid4().hex
     with connect() as db:
         db.execute('BEGIN IMMEDIATE')
+        if submission is not None:
+            existing = _submitted_job(db, *submission)
+            if existing is not None:
+                return existing
         if request.get('source','').startswith('edit:'):
             origin=request['source'].split(':')[1]
             package=db.execute('SELECT state FROM retention_packages WHERE job=?',(origin,)).fetchone()
             if package and package['state'] in ('DELETION_PENDING','DELETED'):raise ValueError('Source package is being removed or has expired; restore it before editing')
         db.execute('INSERT INTO jobs(id,state,request,created) VALUES(?,?,?,?)',
                    (jid, 'QUEUED', json.dumps(request, ensure_ascii=False), time.time()))
+        if submission is not None:
+            db.execute('INSERT INTO job_submissions(key,fingerprint,job) VALUES(?,?,?)', (*submission, jid))
         db.execute('INSERT INTO events VALUES(?,?,?,?)',(jid,time.time(),'QUEUED','Job queued'))
     return get(jid)
 
@@ -172,6 +197,8 @@ def claim(worker, remote=False):
                        'message':message,'retryable':retryable}
             state = schedule_retry(result, failure, now) if retryable else 'BLOCKED'
             result['failure'] = failure
+            if not retryable and result.get('delivery_plan'):
+                result['delivery_state'] = 'FAILED'
             db.execute('UPDATE jobs SET state=?,error=?,result=?,lease=NULL,seen=? WHERE id=?',
                        (state,message,json.dumps(result,ensure_ascii=False),now,item['id']))
             db.execute('INSERT INTO events VALUES(?,?,?,?)',(item['id'],now,state,message))
@@ -181,7 +208,9 @@ def claim(worker, remote=False):
             return None
         rows = db.execute("""SELECT id,request,json_type(result,'$.preview_pending') AS preview_type
                           FROM jobs WHERE state='QUEUED' AND cancelled=0
-                          AND coalesce(json_extract(result,'$.retry_at'),0)<=? ORDER BY created""", (now,))
+                          AND coalesce(json_extract(result,'$.retry_at'),0)<=?
+                          AND coalesce(json_extract(result,'$.delivery_worker'),?)=?
+                          ORDER BY created""", (now,worker,worker))
         row = next((r for r in rows if not remote or (r['preview_type']!='object' and can_claim_remote(r['request']))),None)
         if not row:
             return None
@@ -298,7 +327,12 @@ def retry(jid):
                          result=json_remove(result,'$.automatic_retries','$.retry_at','$.failure')
                          WHERE id=? AND state IN ('FAILED','BLOCKED','CANCELLED')""", (jid,))
         if cur.rowcount:
-            db.execute('INSERT INTO events VALUES(?,?,?,?)',(jid,time.time(),'QUEUED','Manual retry; checkpoints retained'))
+            worker=db.execute("SELECT json_extract(result,'$.delivery_worker') FROM jobs WHERE id=?",(jid,)).fetchone()[0]
+            message='Manual retry; checkpoints retained'
+            if worker:
+                db.execute("UPDATE jobs SET result=json_set(result,'$.delivery_state','WAITING_WORKER') WHERE id=?",(jid,))
+                message=f'Drive retry queued on {worker}, which holds the saved files. Bring it online if needed.'
+            db.execute('INSERT INTO events VALUES(?,?,?,?)',(jid,time.time(),'QUEUED',message))
         return cur.rowcount == 1
 
 

@@ -5,7 +5,7 @@ const styleFields = [
   "editing_intensity","logo_asset","intro","outro","chapter_titles",
 ];
 
-export function loadChannelStyle(channel) {
+export function loadLegacyChannelStyle(channel) {
   try {
     const profile=JSON.parse(localStorage.getItem(`factory.channelStyle.${channel}`)||"{}");
     return Object.fromEntries(styleFields.filter(key=>key in profile).map(key=>[key,profile[key]]));
@@ -14,7 +14,10 @@ export function loadChannelStyle(channel) {
   }
 }
 
-export function saveChannelStyle(channel,form) {
-  const profile=Object.fromEntries(styleFields.filter(key=>form[key]!==undefined).map(key=>[key,form[key]]));
-  localStorage.setItem(`factory.channelStyle.${channel}`,JSON.stringify(profile));
+export function brandKitPath(channel, mode) {
+  return `/channels/${encodeURIComponent(channel)}/brand-kit/${mode}`;
+}
+
+export function saveBrandKit(api, kit, settings) {
+  return api(brandKitPath(kit.channel, kit.mode), {method:'PUT', body:JSON.stringify({revision:kit.revision,settings})});
 }
