@@ -1,5 +1,7 @@
 # Factory 10 deployment and rollback evidence
 
+On December 1, a checkout of `f2b72ee` created a fixture SQLite job and a backup through `factory.deployment.backup`. The integration candidate opened that database, retained the old job, added the Brand Kit and submission-key tables, created a keyed test job, and passed `PRAGMA quick_check`. The prior checkout opened a separate restored copy with its original job. The backup SHA-256 was unchanged. This isolated check did not start the Docker services. The rehearsal state is in local `scratch/f10-dec01-sqlite/`.
+
 Both CPU and GPU Compose configurations validated. The candidate has a successful browser export, revision and proxy. An isolated SQLite rehearsal backed up a job from `ad16357`, opened the existing database with `ac32ab0`, restored the original backup in a separate directory, and reopened it with `ad16357`. Both copies returned `ok` from `PRAGMA quick_check` and retained the job and settings. The backup hash remained identical. See `verification/test-output/f10-deployment-state-20261125-012605/results.json` for the local evidence. The three supported launcher starts, full service lifecycle on upgrade and rollback, and real Drive delivery remain unverified. [Target environment and runner](TARGET_HARDWARE.md)
 
 ## Isolated deployment rehearsal

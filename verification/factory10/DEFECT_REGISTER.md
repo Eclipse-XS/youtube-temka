@@ -1,6 +1,6 @@
 # Factory 10 defect register
 
-Current implementation: `ac32ab0f2780e83d5b60e19a83cd7474eb28d122`.
+Current integration base: `f2b72ee418090a232dd475ba6cf8396f48b0f174` plus the checkpoints in draft PR #4.
 
 ## Corrected defects
 
@@ -11,6 +11,11 @@ Current implementation: `ac32ab0f2780e83d5b60e19a83cd7474eb28d122`.
 - **F10-005 · P1 · Automatic selection could lead with dead air.** The Neverball Short included black frames from its source preroll. The gameplay scan now records runs of black frames and trims candidate boundaries around them within the request's duration limits. `test_gameplay_proposals_trim_black_lead_in_without_losing_the_event` reproduces the original failure. [Decoded media evidence](EDITORIAL_ACCEPTANCE.md)
 - **F10-011 · P1 · Vision requests could exceed the configured context.** The real Ollama server rejected a three-frame Neverball request requiring 3,283 tokens at the old 2,048-token limit. The initial and six-frame review now reserve 4,096 and 8,192 tokens respectively. The retest reached model execution. The instance then exceeded the old first-token deadline, so the next revision reduced the thumbnail size and set a bounded 180-second read window. [Performance](PERFORMANCE.md)
 - **F10-012 · P1 · Gameplay streams with a 100–250 ms difference could pass validation.** A controlled MP4 with roughly 200 ms of end skew passed the legacy check. Gameplay validation now checks 100 ms and invalidates old validation records for that profile. `test_gameplay_validation_enforces_100ms_stream_end_alignment` verifies the behavior with decoded A/V.
+- **F10-013 · P0 · A blocked job could lose its only local export.** Failed-job expiry now retains outputs, prior revisions and locally validated MP4s. Cleanup and queue writes are serialized during removal. The cleanup and recovery suites cover the eligibility cases.
+- **F10-014 · P0 · A replacement render could remove the previous export.** Output generations now keep earlier media, captions and editable source files away from replacement writes. `test_failed_revision_keeps_previous_export_downloadable` injects an encoding failure, checks the previous hash and download, then retries successfully.
+- **F10-015 · P1 · A Drive retry could repeat completed local work.** A persisted package allows delivery-only recovery. The isolated test covers a lost provider response and checks that probing, ASR and rendering are skipped. Live Drive verification remains open under F10-008.
+- **F10-016 · P1 · Repeated Create requests could enqueue duplicate jobs.** A submission key is persisted atomically with its job. Matching retries return the existing job. Changed inputs with the same key receive `409`. The isolated API suite covers both paths and concurrent submissions.
+- **F10-017 · P1 · Partial visual inference lacked a job-level indicator.** Jobs and Editor show when gameplay selection used unconfirmed candidates. A real Chrome smoke verified both notices, a completed fallback render and playback with vision deliberately unavailable.
 
 ## Open P1 release gaps
 

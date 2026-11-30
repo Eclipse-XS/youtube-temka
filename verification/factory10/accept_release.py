@@ -13,9 +13,6 @@ import sys
 import time
 from urllib.parse import urlsplit
 
-from acceptance_metrics import evaluate
-
-
 HERE = Path(__file__).resolve().parent
 POSITIVE_CATEGORIES = {'npc_behavior', 'vehicle_crash', 'stunt_fail', 'ragdoll', 'physics_glitch',
                        'unexpected_survival', 'silent_visual_comedy'}
@@ -129,6 +126,13 @@ def held_out_requirements(corpus, sources, jobs):
             raise ValueError(f"Negative example {item['id']} is outside its held-out scan range")
     sessions = {sources[window['source']]['session'] for window in windows}
     long_sources = [{window['source'] for window in job['windows']} for job in longs]
+    proposal_capacity = sum(
+        min(job['k'], sum(event['source'] == window['source']
+                          and window['start'] <= event['essential'][0] < event['essential'][1] <= window['end']
+                          for event in positives))
+        for job, window in zip(shorts, windows, strict=True)
+    )
+    target_matches = math.ceil(.85 * len(positives))
     missing = []
     for passed, requirement in (
         (len(positives) >= 30, '30 independent positive annotations'),
@@ -139,6 +143,9 @@ def held_out_requirements(corpus, sources, jobs):
         (sum(event['low_motion_or_silent'] for event in positives) >= 5, 'five silent or low-motion events'),
         (sum(event['delayed_payoff'] and bool(event['payoff']) for event in positives) >= 5, 'five delayed payoffs'),
         (sum(job['k'] for job in shorts) >= 10, 'ten automatic Shorts'),
+        (proposal_capacity >= target_matches,
+         f'frozen Shorts K can match at most {proposal_capacity} of {len(positives)} events across scan ranges; '
+         f'85% recall requires {target_matches} matches'),
         (any(not left.intersection(right) for i, left in enumerate(long_sources) for right in long_sources[i + 1:]),
          'two independent multi-source Longs jobs'),
         (any(job['kind'] == 'edit' for job in jobs), 'one edited rerender'),
@@ -363,6 +370,7 @@ def main():
     from factory.reproducibility import application_commit
     from factory.resources import gpu_status, memory_status
     from jsonfile import write_json_atomic
+    from verification.factory10.acceptance_metrics import evaluate
 
     result = {'schema_version': 1, 'mode': args.mode, 'commit': application_commit(), 'jobs': [], 'benchmarks': {},
               'checks': {}, 'hardware': {'os': platform.system(), 'release': platform.release(),

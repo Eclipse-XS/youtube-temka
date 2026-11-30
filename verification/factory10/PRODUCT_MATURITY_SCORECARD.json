@@ -1,0 +1,129 @@
+{
+  "schema_version": 1,
+  "assessed_base": "f2b72ee418090a232dd475ba6cf8396f48b0f174",
+  "minimum_total_score": 90,
+  "minimum_domain_percent": 85,
+  "maximum_score": 100,
+  "verified_score": 2,
+  "release_status": "FACTORY_10_RELEASE_CANDIDATE_BLOCKED",
+  "domains": {
+    "A": {
+      "name": "Architecture and maintainability",
+      "weight": 8,
+      "checks": [
+        {"id": "A1", "weight": 3, "requirement": "Coherent module boundaries and documented contracts.", "status": "UNVERIFIED", "evidence": "IMPLEMENTATION_REPORT.md", "finding": "Milestone notes cover several boundaries. A current review of the complete data and service contracts is pending."},
+        {"id": "A2", "weight": 2, "requirement": "Consistent configuration and versioned schemas.", "status": "UNVERIFIED", "evidence": "../../docs/FACTORY_DEPLOYMENT.md", "finding": "CPU and GPU Compose configurations validate. Configuration precedence and backward schema compatibility still need integrated verification."},
+        {"id": "A3", "weight": 2, "requirement": "Non-destructive migration and compatibility verification.", "status": "UNVERIFIED", "evidence": "DEPLOYMENT_AND_ROLLBACK.md", "finding": "An earlier isolated SQLite migration and restore passed. The complete compatibility matrix for the candidate remains open."},
+        {"id": "A4", "weight": 1, "requirement": "Reproducibility and justified architecture decisions.", "status": "UNVERIFIED", "evidence": "IMPLEMENTATION_REPORT.md", "finding": "Render manifests record settings and hashes. Repeat output verification and the decision record for the integrated candidate remain open."}
+      ]
+    },
+    "B": {
+      "name": "Extensibility and content profiles",
+      "weight": 7,
+      "checks": [
+        {"id": "B1", "weight": 3, "requirement": "Functional profile-driven analysis and editorial strategy.", "status": "UNVERIFIED", "evidence": "IMPLEMENTATION_REPORT.md", "finding": "Gameplay and speech-oriented paths exist. Their profile and strategy behavior needs a representative cross-profile run."},
+        {"id": "B2", "weight": 2, "requirement": "Demonstrated non-GTA processing.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "The assessed base rendered a Short, a two-source compilation and a Short revision with proxy from two authorized Neverball recordings. All three jobs reached READY with verified technical outputs. Visual inference was disabled for this development workload."},
+        {"id": "B3", "weight": 2, "requirement": "New channel/profile configuration without modifying generic pipeline logic.", "status": "UNVERIFIED", "evidence": "../../docs/PUBLISHING_ANALYTICS.md", "finding": "Exercise creation of a new channel and reusable analysis profile through supported configuration paths."}
+      ]
+    },
+    "C": {
+      "name": "Recovery and artifact protection",
+      "weight": 12,
+      "checks": [
+        {"id": "C1", "weight": 4, "requirement": "Durable task-level checkpoints and selective retry.", "status": "UNVERIFIED", "evidence": "REGRESSION_RESULTS.md", "finding": "Earlier isolated tests cover checkpoints and reuse. Rerun the recovery matrix against the integrated candidate."},
+        {"id": "C2", "weight": 3, "requirement": "Worker/controller restart and failure recovery.", "status": "BLOCKED", "evidence": "DEPLOYMENT_AND_ROLLBACK.md", "finding": "The Docker Desktop Linux engine was unavailable for a current service restart and recovery rehearsal."},
+        {"id": "C3", "weight": 3, "requirement": "Protection of completed artifacts.", "status": "UNVERIFIED", "evidence": "DEFECT_REGISTER.md", "finding": "Verify completed local outputs through canceled and failed operations, storage pressure, delivery failures and restart."},
+        {"id": "C4", "weight": 2, "requirement": "Idempotency and partial-completion correctness.", "status": "UNVERIFIED", "evidence": "REGRESSION_RESULTS.md", "finding": "Controlled regressions exist. The final failure matrix, including interrupted external delivery, is pending."}
+      ]
+    },
+    "D": {
+      "name": "Progress and diagnostics",
+      "weight": 8,
+      "checks": [
+        {"id": "D1", "weight": 3, "requirement": "Correct aggregate and operation-level progress.", "status": "UNVERIFIED", "evidence": "IMPLEMENTATION_REPORT.md", "finding": "Operation history is persisted. Verify aggregate progress through partial completion, retries and mixed-source workflows."},
+        {"id": "D2", "weight": 2, "requirement": "Actionable structured error classification.", "status": "UNVERIFIED", "evidence": "IMPLEMENTATION_REPORT.md", "finding": "Exercise expected actionable states for retrieval, model, disk, authorization and remote provider failures."},
+        {"id": "D3", "weight": 2, "requirement": "Retry, heartbeat and resource-wait visibility.", "status": "UNVERIFIED", "evidence": "REGRESSION_RESULTS.md", "finding": "Run the operator-facing retry, worker freshness and resource-wait scenarios on the candidate."},
+        {"id": "D4", "weight": 1, "requirement": "Sanitized diagnostic reporting and bounded logs.", "status": "UNVERIFIED", "evidence": "../../scripts/logs-factory.ps1", "finding": "Verify diagnostic redaction and log retention through representative service failures."}
+      ]
+    },
+    "E": {
+      "name": "Resource efficiency and scalability",
+      "weight": 10,
+      "checks": [
+        {"id": "E1", "weight": 3, "requirement": "Target-machine memory safety and resource scheduling.", "status": "BLOCKED", "evidence": "TARGET_HARDWARE.md", "finding": "The available RTX 3050 reports 6,144 MiB. The required 4,096 MiB deployment has not been tested."},
+        {"id": "E2", "weight": 3, "requirement": "Measured ingestion, caching and recomputation improvements.", "status": "UNVERIFIED", "evidence": "PERFORMANCE.md", "finding": "Historical measurements cover short timeline and cache reuse. Repeat matched ingestion and selective edits on the candidate."},
+        {"id": "E3", "weight": 3, "requirement": "Production workload performance acceptance.", "status": "BLOCKED", "evidence": "TARGET_HARDWARE.md", "finding": "Production preservation, timing and peak resources require authorized workloads and the 4 GiB target."},
+        {"id": "E4", "weight": 1, "requirement": "Verified multi-worker capability and documented scale limits.", "status": "UNVERIFIED", "evidence": "../../docs/FACTORY_DEPLOYMENT.md", "finding": "Controller and worker configurations validate. The mixed-capability live run and scale-limit measurements are pending."}
+      ]
+    },
+    "F": {
+      "name": "Multimodal discovery and ranking",
+      "weight": 12,
+      "checks": [
+        {"id": "F1", "weight": 4, "requirement": "Held-out precision and recall targets.", "status": "BLOCKED", "evidence": "ACCEPTANCE_CORPUS.json", "finding": "The checked-in corpus manifest is empty. Authorized held-out footage and independent annotations are required."},
+        {"id": "F2", "weight": 2, "requirement": "Low-motion and silent-event discovery.", "status": "BLOCKED", "evidence": "EDITORIAL_ACCEPTANCE.md", "finding": "Controlled localized-motion coverage exists. The annotated silent and low-motion held-out subset remains unavailable."},
+        {"id": "F3", "weight": 3, "requirement": "Grounded semantic verification and reliable inference.", "status": "BLOCKED", "evidence": "TARGET_HARDWARE.md", "finding": "Complete the cold-reload vision probe and verify evidence-backed review against real annotated events."},
+        {"id": "F4", "weight": 2, "requirement": "Event completeness and diversity.", "status": "BLOCKED", "evidence": "EDITORIAL_ACCEPTANCE.md", "finding": "Setup, payoff and event diversity require independent ratings against held-out media."},
+        {"id": "F5", "weight": 1, "requirement": "Transparent coverage and evidence reporting.", "status": "UNVERIFIED", "evidence": "accept_release.py", "finding": "The runner captures coverage and candidate metadata. Confirm their accuracy against real source ranges and degraded inference."}
+      ]
+    },
+    "G": {
+      "name": "Automatic editing and visual quality",
+      "weight": 12,
+      "checks": [
+        {"id": "G1", "weight": 4, "requirement": "Accepted automatic Shorts.", "status": "BLOCKED", "evidence": "EDITORIAL_ACCEPTANCE.md", "finding": "Ten prespecified held-out Shorts and independent review are pending."},
+        {"id": "G2", "weight": 3, "requirement": "Appropriate automatic editing decisions.", "status": "BLOCKED", "evidence": "EDITORIAL_ACCEPTANCE.md", "finding": "A reviewer must evaluate effect choice, timing and restraint on representative annotated scenes."},
+        {"id": "G3", "weight": 3, "requirement": "Correct framing, readability and technical rendering.", "status": "UNVERIFIED", "evidence": "EDITORIAL_ACCEPTANCE.md", "finding": "The Neverball development run provides decoded examples. The production framing, overlay and synchronization matrix remains open."},
+        {"id": "G4", "weight": 2, "requirement": "Grounded hooks, accurate captions and preserved audio.", "status": "BLOCKED", "evidence": "EDITORIAL_ACCEPTANCE.md", "finding": "Independent timestamps and reviews are required for automatic hook grounding, caption cue accuracy and original audio preservation."}
+      ]
+    },
+    "H": {
+      "name": "Longs planning and source balance",
+      "weight": 8,
+      "checks": [
+        {"id": "H1", "weight": 3, "requirement": "Two accepted real 8–15-minute Longs.", "status": "BLOCKED", "evidence": "EDITORIAL_ACCEPTANCE.md", "finding": "Two independent held-out compilations and their editorial ratings are unavailable."},
+        {"id": "H2", "weight": 2, "requirement": "Target-duration correctness.", "status": "UNVERIFIED", "evidence": "PERFORMANCE.md", "finding": "Earlier controlled examples and the current short development compile do not verify feasible production-length planning."},
+        {"id": "H3", "weight": 2, "requirement": "Source-distribution correctness.", "status": "UNVERIFIED", "evidence": "IMPLEMENTATION_REPORT.md", "finding": "Source contributions appear in planning and reports. Verify documented balance limits and deviations on representative inputs."},
+        {"id": "H4", "weight": 1, "requirement": "Verified transition, narrative and chapter behavior.", "status": "UNVERIFIED", "evidence": "EDITORIAL_ACCEPTANCE.md", "finding": "Controller tests and earlier technical renders exercise parts of the workflow. Review the complete behavior on candidate Longs."}
+      ]
+    },
+    "I": {
+      "name": "Branding and persistent profiles",
+      "weight": 5,
+      "checks": [
+        {"id": "I1", "weight": 2, "requirement": "Versioned server-side Brand Kits.", "status": "FAIL", "evidence": "../../dashboard/src/factory/channelStyle.js", "finding": "The channel-style save and load path uses unversioned browser localStorage."},
+        {"id": "I2", "weight": 2, "requirement": "Correct branding in all three workflows.", "status": "UNVERIFIED", "evidence": "ACCEPTANCE.json", "finding": "Historical individual rendering checks exist. Verify a common Brand Kit across Shorts, Story and Longs."},
+        {"id": "I3", "weight": 1, "requirement": "Persistence across browsers, workers and restarts.", "status": "FAIL", "evidence": "../../dashboard/src/factory/channelStyle.js", "finding": "A saved style is scoped to the browser's localStorage and is unavailable to an independent browser or worker."}
+      ]
+    },
+    "J": {
+      "name": "UI/UX and editor",
+      "weight": 8,
+      "checks": [
+        {"id": "J1", "weight": 2, "requirement": "Correct Create and preflight workflow.", "status": "UNVERIFIED", "evidence": "EDITORIAL_ACCEPTANCE.md", "finding": "An earlier real browser export passed. A fresh browser run needs to cover all workflows and submission failure states."},
+        {"id": "J2", "weight": 2, "requirement": "Practical Jobs and recovery workflow.", "status": "UNVERIFIED", "evidence": "REGRESSION_RESULTS.md", "finding": "Exercise the Jobs UI through partial completion, retry, cancellation and restart with saved outputs."},
+        {"id": "J3", "weight": 3, "requirement": "Functional timeline editor, preview and revision.", "status": "UNVERIFIED", "evidence": "EDITORIAL_ACCEPTANCE.md", "finding": "Historical browser evidence covers a localized edit and proxy. The integrated browser edit and replay matrix remains open."},
+        {"id": "J4", "weight": 1, "requirement": "Accessibility, consistent states and responsive presentation.", "status": "UNVERIFIED", "evidence": "../../dashboard/src/factory", "finding": "Keyboard, accessibility and responsive layout checks are pending."}
+      ]
+    },
+    "K": {
+      "name": "Delivery and Publisher",
+      "weight": 7,
+      "checks": [
+        {"id": "K1", "weight": 2, "requirement": "Verified Drive delivery and upload-only recovery.", "status": "BLOCKED", "evidence": "DEPLOYMENT_AND_ROLLBACK.md", "finding": "The isolated acceptance run lacks an authorized private Drive destination and credentials for checksum-verified delivery and recovery."},
+        {"id": "K2", "weight": 2, "requirement": "Correct persistent channel authorization and policies.", "status": "UNVERIFIED", "evidence": "../../docs/PUBLISHING_ANALYTICS.md", "finding": "Verify both authorized channels, credential renewal and policy persistence across a service restart."},
+        {"id": "K3", "weight": 2, "requirement": "Verified publication, scheduling and reconciliation.", "status": "BLOCKED", "evidence": "RELEASE_STATUS.md", "finding": "Live publication and scheduling need an authorized private test channel and explicit upload consent."},
+        {"id": "K4", "weight": 1, "requirement": "Practical artifact selection and publication management.", "status": "UNVERIFIED", "evidence": "../../docs/PUBLISHING_ANALYTICS.md", "finding": "The integrated browser path for artifact selection, scheduling and publication history needs verification."}
+      ]
+    },
+    "L": {
+      "name": "Security and release integrity",
+      "weight": 3,
+      "checks": [
+        {"id": "L1", "weight": 1, "requirement": "Security and secret-handling review.", "status": "UNVERIFIED", "evidence": "../../scripts/check-secrets.py", "finding": "The repository provides secret scanning. The integrated review and verification of operational secret handling are pending."},
+        {"id": "L2", "weight": 1, "requirement": "Verified backups and rollback.", "status": "BLOCKED", "evidence": "DEPLOYMENT_AND_ROLLBACK.md", "finding": "Historical evidence covers an isolated SQLite restore. Complete the deployment lifecycle rehearsal when Docker is available."},
+        {"id": "L3", "weight": 1, "requirement": "Canonical GitHub release candidate and reproducible deployment.", "status": "UNVERIFIED", "evidence": "RELEASE_STATUS.md", "finding": "Verify remote and PR head for the final candidate and reproduce a fresh supported deployment."}
+      ]
+    }
+  }
+}

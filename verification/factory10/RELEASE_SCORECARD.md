@@ -2,7 +2,7 @@
 
 **FACTORY_10_RELEASE_CANDIDATE_BLOCKED**
 
-The [machine-readable scorecard](RELEASE_SCORECARD.json) retains the 61 frozen checks and their original weights. A check earns its full weight after all of its conditions are verified. Each of the ten domains must independently reach 85/100. The minimum is 0/100 and the mean of the ten verified domain scores is 8/100. Five P1 release gaps remain open. No P0 was observed.
+The [machine-readable scorecard](RELEASE_SCORECARD.json) retains the 61 frozen checks and their original weights. A check earns its full weight after all of its conditions are verified. Each of the ten domains must independently reach 85/100. The historical scored snapshot had a 0/100 minimum and 8/100 mean. Five P1 release gaps remain open. The December 1 work corrected two newly reproduced P0 artifact-loss paths in isolated regression tests. The complete release gates still require the held-out inputs and deployed verification. [Current regression evidence](REGRESSION_RESULTS.md) · [Defect register](DEFECT_REGISTER.md)
 
 - **D1–D5** are blocked by held-out GTA footage, independent event annotations and human editorial review. The Neverball exports and controlled tests establish technical behavior for parts of these domains.
 - **D6** has verified mixed-source rendering and approved-revision replay. Full renderer acceptance requires the held-out outputs and the remaining decoded-media checks.

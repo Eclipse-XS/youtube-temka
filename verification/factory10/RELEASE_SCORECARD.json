@@ -723,7 +723,7 @@
         "weight": 15,
         "expected": "Migration, backup, upgrade and isolated rollback procedures succeed",
         "status": "UNVERIFIED",
-        "actual": "A Windows checkout upgrade and separate SQLite rollback with copied state passed. Three launcher starts and the deployed upgrade/rollback procedure remain unverified.",
+        "actual": "The previous and December 1 Windows checkout rehearsals both preserved a prior SQLite job, validated the backup and reopened it in the older build. Three launcher starts and the deployed upgrade and rollback procedure remain unverified.",
         "input": "See evidence procedure and current availability.",
         "procedure": "Follow the documented deployment readiness verification and compare with the frozen expected result.",
         "evidence": "DEPLOYMENT_AND_ROLLBACK.md",
@@ -862,6 +862,12 @@
     "pull_request": "https://github.com/Eclipse-XS/youtube-temka/pull/4",
     "draft": true,
     "candidate_remote_check_runs": 0
+  },
+  "integration_checkpoint": {
+    "implementation_commit": "ab33d34e7ac75c8437b07aad584123c00a5c2d64",
+    "evidence": "REGRESSION_RESULTS.md",
+    "deployment_evidence": "DEPLOYMENT_AND_ROLLBACK.md",
+    "status": "FACTORY_10_RELEASE_CANDIDATE_BLOCKED"
   },
   "regression": {
     "implementation_commit": "ac32ab0f2780e83d5b60e19a83cd7474eb28d122",

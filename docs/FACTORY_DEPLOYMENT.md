@@ -206,10 +206,20 @@ review old outputs and their editable sources together before manually removing
 them. Local cleanup never substitutes for verified persistent storage.
 
 Cancel fences the old worker and kills its subprocess group. Retry resumes
-checkpoints. Worker leases expire after 120 seconds into BLOCKED, never blind
-external replay. Unleased failed/cancelled work expires after 72 hours; active
-jobs are excluded and metadata remains. The health endpoint detects a dead local
-worker. Authenticated stage history and transition events survive restarts.
+checkpoints. If Drive delivery fails after validation, keep the worker and its
+scratch available, correct the delivery error and select Retry in Jobs. The job
+reopens the verified local package and reconciles Drive using the same file
+identities. An expired upload lease requires operator review before retry.
+Unleased failed or cancelled scratch without completed output expires after 72
+hours by default. Workspaces that hold validated exports and prior revisions stay
+available for recovery. The health endpoint detects a dead local worker.
+Authenticated stage history and transition events survive restarts.
+
+In Create, choose the channel and workflow, then apply the saved channel style.
+Shorts and Longs use independent server revisions. Change fields in the form for
+an individual job or save the revised style for that channel and mode. If no
+server revision exists, the browser can load its legacy channel style for manual
+migration. Each submitted job keeps the applied style revision and any overrides.
 
 Publisher reads Drive in 8 MiB ranges directly into YouTube resumable uploads.
 It stores sessions, reconciles final acknowledgments, enforces daily limits and

@@ -1,5 +1,15 @@
 # Factory 10 baseline audit
 
+## Integration baseline on 2026-12-01
+
+- The clean local checkout and the draft PR #4 both pointed at `dadfa78`. The primary repository's `codex/factory-10-rtx3050` branch pointed at `f2b72ee`, four commits ahead with no local divergence. It contains `5966850` and the Ollama refresh experiment. The primary `main` at `d0d7bd9` is an ancestor of the RTX 3050 branch.
+- No dirty tracked files, additional worktrees or stashes were present at the start. `f2b72ee` is the integration base. The GitHub account has write access to the denusbtw fork, so the existing draft PR remains the release review channel. The first new checkpoint fast-forwarded its head branch from `dadfa78` to `76ed2dd`.
+- Docker's Linux engine socket was unavailable and Docker Desktop was stopped. The installed WSL Docker distribution was also stopped. No running build or compatible controller and worker could be verified. Local production state and unrelated deployments were left in their existing locations. Tests used copies or fresh state in ignored workspaces.
+- This computer reports an RTX 3050 Laptop GPU with 6,144 MiB VRAM. The physical 4 GiB acceptance gate still requires the primary test machine. Both CPU and GPU Compose configurations parsed locally. [Target hardware](TARGET_HARDWARE.md)
+- The active release runner found an empty checked-in acceptance corpus. Real Neverball files for development validation were available locally. The private held-out corpus and independent annotations are still required. [Product maturity scorecard](PRODUCT_MATURITY_SCORECARD.md)
+
+## Earlier Factory 10 baseline
+
 The clean Windows checkout was `codex/factory-9-reliability` at
 `7cdcf19474e4089ac6ad6617b76a9b1a1789a0fb`. The new `codex/factory-10`
 branch starts at that commit. GitHub reported PR #2 open and unmerged, with the

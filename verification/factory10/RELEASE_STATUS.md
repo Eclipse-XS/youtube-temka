@@ -2,6 +2,18 @@
 
 **FACTORY_10_RELEASE_CANDIDATE_BLOCKED**
 
+## December 1 integration checkpoint
+
+The local `codex/factory-10-rtx3050` branch uses `f2b72ee` from the primary repository as its integration base. The account can write to the PR's source fork. Verified checkpoints are fast-forwarded to `denusbtw/youtube-temka:codex/factory-10`, the existing [draft PR #4](https://github.com/Eclipse-XS/youtube-temka/pull/4).
+
+- Validated outputs are retained through failed-job expiry and replacement rendering. Drive retries can resume a checkpointed package on its original worker. Create retries reuse a durable submission key.
+- Gameplay fallback is visible in Jobs and Editor. Channel style revisions for Shorts and Longs are stored on the controller and pinned to jobs and timelines.
+- The implementation checkpoint is `ab33d34e7ac75c8437b07aad584123c00a5c2d64`. The Windows Factory suite passed 247 tests during integration. After the final Drive changes, 26 focused tests passed. Chrome covered export playback and shared Brand Kit revisions with isolated data. [Regression results](REGRESSION_RESULTS.md)
+- The additional product maturity assessment starts from 2/100 verified on the integration base. The original 61 checks retain their criteria and weights. [Maturity scorecard](PRODUCT_MATURITY_SCORECARD.md) · [Frozen release scorecard](RELEASE_SCORECARD.md)
+- Integrated release acceptance still requires the authorized, annotated held-out corpus and human review, real inference and performance on the 4 GiB target, live private Drive verification, authorized YouTube verification, the ten-job pilot and a deployed restart and rollback rehearsal. This host reports 6 GiB VRAM and Docker Desktop is stopped. [Regression results](REGRESSION_RESULTS.md) · [Deployment and rollback](DEPLOYMENT_AND_ROLLBACK.md)
+
+## Earlier release evidence
+
 The stable candidate adds localized-motion proposals, separate proposal and visual review limits, cross-source model scheduling, bounded evidence expansion, grounded hooks, source-aware Longs ordering, and automatic trimming of black preroll. The Windows Neverball rerun produced five decoded exports and a revised proxy. The verified release criteria, known defects, and target-machine procedure are maintained in the following files.
 
 - [Release scorecard](RELEASE_SCORECARD.md) · [JSON](RELEASE_SCORECARD.json) · [Defect register](DEFECT_REGISTER.md)

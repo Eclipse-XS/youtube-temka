@@ -1,5 +1,15 @@
 # Factory 10 regression verification
 
+## 2026-12-01 integration verification
+
+- The Windows `factory_tests` suite passed 247 tests in 325.03 seconds during integration. After the final Drive compatibility and retention changes, the delivery, Drive and core suites passed a focused 26-test rerun. The Factory dashboard production build and both CPU and GPU Compose configuration checks passed. The Docker engine was stopped, so the broader Linux regression was not rerun.
+- The clean `f2b72ee` baseline passed 36 focused Factory 10 and inference tests before integration. The first checkpoint passed all 28 workflow, cleanup and recovery tests, including a failed replacement render that preserved the prior MP4 and a browser-download route that still served it.
+- At the `76ed2dd` checkout, an isolated Chrome smoke authenticated, uploaded a generated 14-second MP4, submitted through Create and reached `READY` in Jobs. Jobs and Editor both showed incomplete visual review after the model request failed. Chrome played the 8-second output at 1080×1920. Media validation decoded 240 video frames and 768,000 audio samples. This run exercised Gameplay Highlights end to end and inspected Story and Longs controls. The smoke ran in a shared checkout during integration. Local report `scratch/f10-browser-dec01-54bd31c7/results.json`.
+- The Neverball development rerun produced three `READY` outputs with durations of 10.000, 20.021 and 10.000 seconds. These cover a Short, a two-source Longs export and a Short revision with proxy. Per-job wall times were 22.339, 28.703 and 42.550 seconds. This was a development run on two authorized local recordings with visual inference disabled. Local report `verification/test-output/f10-dec01-integrated-development/results.json`.
+- The controlled Drive suite passed 26 tests, including a lost upload response, preservation of pre-upgrade metadata bytes, and recovery after retention registration failed. The live provider remains unverified. The migration rehearsal preserved the older SQLite job and restored the pre-upgrade backup in a separate directory. [Deployment and rollback](DEPLOYMENT_AND_ROLLBACK.md)
+- Two isolated Chrome sessions verified that Create saved Shorts revision 1, read and applied its subtitle style and layout from a fresh browser context, and saved separate Longs revisions 1 and 2. The Shorts style remained available without a browser-local copy. This smoke did not render branded media. Local report `scratch/f10-brand-browser-dec01-fdc3ae77/results.json`.
+- The release runner rejected the empty acceptance corpus and blocked the physical 4 GiB RTX 3050 test. The current host reported 6,144 MiB VRAM. Live Drive and YouTube checks were not run. Local report `verification/test-output/f10-dec01-release-gates/results.json`.
+
 ## Stable-candidate verification on 2026-11-25
 
 - The Linux baseline at `ad163576e3037fbf883bd9b4f3cabb812ba7f124` passed 2,307 tests, skipped 66 and failed zero in 214.06 seconds. The existing worker image ran a tracked read-only snapshot with the documented Linux regression dependencies.
