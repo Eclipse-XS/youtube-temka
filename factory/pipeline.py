@@ -260,7 +260,7 @@ def save_edit_transcript(root,name,transcript,start,end):
 def reuse_edit_transcript(root,origin_job,output,request,tick):
     name=output.get('edit_transcript')
     checkpoint=root/'transcript.json'
-    if (not name or not re.fullmatch(r'edit-(?:clip-\d+|long)\.json',name)
+    if (not name or not re.fullmatch(r'edit-(?:clip-\d+|long)(?:-v\d+)?\.json',name)
         or checkpoint.is_file() or request.start!=0 or any(
             getattr(request,key)!=origin_job['request'].get(key) for key in ('asr_model','language'))):
         return
@@ -386,6 +386,13 @@ def process(claim,assets=None):
         request=JobRequest.model_validate(job['request'])
         preview_timeline=job['result'].get('preview_pending')
         preview=preview_timeline is not None
+        generation=job['result'].get('output_generation')
+        if generation is None:
+            generation=2 if job['result'].get('previous_timeline_outputs') and not request.save_drive else 1
+            if generation > 1:
+                update(result={'output_generation':generation})
+        output_suffix=render_timeline.output_suffix(generation)
+        previous_suffix=render_timeline.output_suffix(generation-1) if generation > 1 else None
         progress.limit_models(request,claim.get('model_usage',{}))
         root.mkdir(parents=True,exist_ok=True)
         if job['result'].get('cloud_verified'):
@@ -399,7 +406,7 @@ def process(claim,assets=None):
             editable=original['edit_source']
             if editable.get('local'):
                 name=editable['local']
-                if not re.fullmatch(r'(selected-\d+|long-source)\.mp4',name):raise ValueError('Invalid preserved local source')
+                if not re.fullmatch(r'(selected-\d+|long-source)(?:-v\d+)?\.mp4',name):raise ValueError('Invalid preserved local source')
                 path=config.SCRATCH/origin/name
                 if not (root/'edit-source.mp4').is_file():
                     preflight(path.stat().st_size)
@@ -540,6 +547,7 @@ def process(claim,assets=None):
             write_json_atomic(revision_path,timeline,ensure_ascii=True)
         if not preview:
             write_json_atomic(timeline_path,timeline,ensure_ascii=True)
+            update(result={'timeline_output_generation':generation})
         candidates=[scene.candidate for scene in scenes]
         update(result={'timeline_revision':timeline['revision']})
         force_audio=request.mode=='longs' and any(scene.sounds for scene in scenes)
@@ -622,8 +630,8 @@ def process(claim,assets=None):
                     used_gameplay_hooks.add(normalize_hook(clip_request.hook))
                 progress.done(message=hook_candidates['method'])
             duration=candidate['end_seconds']-candidate['start_seconds']
-            output=root/(f'proxy-clip-{i+1}.mp4' if preview else f'clip-{i+1}.mp4')
-            clip=root/f'selected-{i+1}.mp4'
+            output=root/(f'proxy-clip-{i+1}.mp4' if preview else f'clip-{i+1}{output_suffix}.mp4')
+            clip=root/f'selected-{i+1}{output_suffix}.mp4'
             identity=stage_cache.source_identity(clip_source)
             source_key=render_timeline.fingerprint([2,identity or [jid,clip_source],offset+candidate['start_seconds'],
                                                     offset+candidate['end_seconds'],resolution,request.output_height,compiling])
@@ -641,7 +649,14 @@ def process(claim,assets=None):
             progress.begin('retrieval','RENDERING',message=f'Clip {i+1}/{len(candidates)}',operation=operation)
             if not valid_clip:
                 clip.unlink(missing_ok=True)
-                if stage_cache.restore_file(cached_clip,clip):
+                previous_clip=root/f'selected-{i+1}{previous_suffix}.mp4' if previous_suffix is not None else None
+                previous_binding=stage_cache.read_json(previous_clip.with_suffix('.json')) if previous_clip else None
+                if (previous_clip and previous_clip.is_file() and isinstance(previous_binding,dict)
+                        and previous_binding.get('key')==source_key
+                        and previous_binding.get('file')==stage_cache.file_identity(previous_clip)
+                        and stage_cache.restore_file(previous_clip,clip)):
+                    progress.reused('selected_media')
+                elif stage_cache.restore_file(cached_clip,clip):
                     progress.reused('selected_media')
                 elif compiling:
                     local = media.local_source(clip_source)
@@ -671,11 +686,18 @@ def process(claim,assets=None):
             current_report=stage_cache.read_json(report_path)
             if output.is_file() and (not current_report or current_report.get('timeline_render_key')!=render_key):
                 output.unlink()
-            if not output.is_file() and stage_cache.restore_file(cache_render.with_suffix('.json'),report_path):
-                if stage_cache.restore_file(cache_render,output):
+            if not output.is_file():
+                prior_render=root/f'clip-{i+1}{previous_suffix}.mp4' if previous_suffix is not None and not preview else None
+                source_render=cache_render
+                if prior_render:
+                    prior_report=stage_cache.read_json(prior_render.with_suffix('.validation.json'))
+                    if prior_render.is_file() and prior_report and prior_report.get('timeline_render_key')==render_key:
+                        source_render=prior_render
+                source_report=source_render.with_suffix('.validation.json' if source_render==prior_render else '.json')
+                if stage_cache.restore_file(source_report,report_path) and stage_cache.restore_file(source_render,output):
                     for suffix in ('.ass','.srt'):
                         output.with_suffix(suffix).unlink(missing_ok=True)
-                        stage_cache.restore_file(cache_render.with_suffix(suffix),output.with_suffix(suffix))
+                        stage_cache.restore_file(source_render.with_suffix(suffix),output.with_suffix(suffix))
                     output.with_suffix('.jpg').unlink(missing_ok=True)
             if output.is_file():
                 try:
@@ -722,11 +744,11 @@ def process(claim,assets=None):
                 outputs[-1]['caption_artifact']=output.with_suffix('.ass').name
             if clip_request.cta_text:
                 outputs[-1]['cta']=clip_request.cta_text
-            retained=save_edit_transcript(root,f'edit-clip-{i+1}.json',clip_transcript,candidate['start_seconds'],candidate['end_seconds'])
+            retained=save_edit_transcript(root,f'edit-clip-{i+1}{output_suffix}.json',clip_transcript,candidate['start_seconds'],candidate['end_seconds'])
             if retained:
                 outputs[-1]['edit_transcript']=retained
             digest=validation.get('media_fingerprint',{}).get('sha256') or media.media_fingerprint(output)['sha256']
-            outputs[-1].update(render_id=f'{jid}:{i+1}',render_version=1,output_hash=digest,hook=clip_request.hook,hook_candidates=hook_candidates,series={'id':jid,'title':candidate.get('series_title',candidate['title']),'part':candidate['part'],'parts':candidate['parts'],'previous_part':candidate['part']-1 if candidate['part']>1 else None,'next_part':candidate['part']+1 if candidate['part']<candidate['parts'] else None} if candidate.get('part') else None)
+            outputs[-1].update(render_id=f'{jid}:{i+1}',render_version=generation,output_hash=digest,hook=clip_request.hook,hook_candidates=hook_candidates,series={'id':jid,'title':candidate.get('series_title',candidate['title']),'part':candidate['part'],'parts':candidate['parts'],'previous_part':candidate['part']-1 if candidate['part']>1 else None,'next_part':candidate['part']+1 if candidate['part']<candidate['parts'] else None} if candidate.get('part') else None)
             update(result={'outputs':outputs,'clips_completed':i+1,'clips_total':len(candidates)})
         progress.source_id = None
         if not preview and (compiling or request.gameplay_only):
@@ -757,18 +779,21 @@ def process(claim,assets=None):
                 video_paths.insert(index,path)
                 source_paths.insert(index,path)
             progress.begin('rendering','RENDERING',operation='assemble-long')
-            final=root/('proxy-long.mp4' if preview else 'long.mp4')
+            final=root/('proxy-long.mp4' if preview else f'long{output_suffix}.mp4')
             media.assemble_timeline(video_paths,final,playlist,request,progress.tick,reencode=bool(cards),preview=preview)
             progress.done()
             progress.begin('validation','RENDERING',operation='assemble-long')
             duration=timeline['duration_ms']/1000 if cards else sum(o['duration'] for o in outputs)-sum(s.overlap_ms for s in scenes)/1000
             validation=media.validate_output(final,duration,request=request,preview=preview)
+            if not preview:
+                fingerprint=media.media_fingerprint(final,request)
+                write_json_atomic(final.with_suffix('.validation.json'),{**validation,'media_fingerprint':fingerprint})
             progress.done()
             if preview:
                 finish_preview([final.name])
                 return
             progress.begin('retrieval','RENDERING',operation='assemble-edit-source')
-            raw=root/'long-source.mp4';media.assemble_timeline(source_paths,raw,playlist,request,progress.tick,reencode=bool(cards))
+            raw=root/f'long-source{output_suffix}.mp4';media.assemble_timeline(source_paths,raw,playlist,request,progress.tick,reencode=bool(cards))
             progress.done()
             raw_sources[final.name]=raw
             progress.begin('thumbnail','RENDERING',operation='assemble-long')
@@ -781,12 +806,11 @@ def process(claim,assets=None):
                     part=json.loads((root/item['edit_transcript']).read_text(encoding='utf-8'))
                     append_transcript(edit_speech,part,0,item['edit_duration'],scene.start_ms/1000)
             edit_duration=timeline['duration_ms']/1000
-            retained=save_edit_transcript(root,'edit-long.json',edit_speech,0,edit_duration)
+            retained=save_edit_transcript(root,f'edit-long{output_suffix}.json',edit_speech,0,edit_duration)
             outputs=[{'name':final.name,'title':metadata['title'],'approved':False,'duration':validation['duration'],'edit_duration':edit_duration,'validation':validation,'thumbnail':{'name':thumb.name,**thumbnail_report}}]
             if retained:
                 outputs[0]['edit_transcript']=retained
-            digest=media.media_fingerprint(final)['sha256']
-            outputs[0].update(render_id=f'{jid}:long',render_version=1,output_hash=digest)
+            outputs[0].update(render_id=f'{jid}:long',render_version=generation,output_hash=fingerprint['sha256'])
         if preview:
             finish_preview([item['name'] for item in outputs])
             return

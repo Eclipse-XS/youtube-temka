@@ -98,23 +98,25 @@ def test_saved_timeline_revision_changes_visible_hook_and_audible_effect(owned_s
     job=store.create(request.model_dump())
     process(store.claim('fixture'))
     root=config.SCRATCH/job['id']
-    output=root/'clip-1.mp4'
 
-    def render_revision(start):
+    def submit_revision(start):
         plan=store.get(job['id'])['result']['edit_plan']
         segment={'id':plan['segments'][0]['id'],'start_seconds':0,'end_seconds':5,'transition':'cut',
                  'hook':{'text':'TIMELINE','start':start,'end':start+.5},
                  'sounds':[{'kind':'impact','start':start,'gain':.5}]}
-        submitted=store.edit_plan(job['id'],plan['revision'],[segment],None,approve=True)
+        return store.edit_plan(job['id'],plan['revision'],[segment],None,approve=True)
+
+    def render_revision(start):
+        submitted=submit_revision(start)
         process(store.claim('fixture'))
         done=store.get(job['id'])
         assert done['state']=='READY',done['error']
         revision=submitted['revision']
         snapshot=root/f'timeline-r{revision}.json'
         assert json.loads(snapshot.read_text())==done['result']['render_timeline']
-        return snapshot
+        return snapshot, root/done['result']['outputs'][0]['name']
 
-    def sample(at):
+    def sample(output, at):
         with av.open(str(output)) as container:
             video=next(frame for frame in container.decode(video=0) if frame.time>=at)
             lit=int((video.to_ndarray(format='gray')>180).sum())
@@ -123,19 +125,64 @@ def test_saved_timeline_revision_changes_visible_hook_and_audible_effect(owned_s
             peak=float(np.abs(audio.to_ndarray()).max())
         return lit,peak
 
-    first=render_revision(.5)
+    first, initial_output=render_revision(.5)
     first_snapshot=first.read_bytes()
-    lit,peak=sample(.6)
+    initial_hash=media.media_fingerprint(initial_output)
+    lit,peak=sample(initial_output,.6)
     assert lit>100 and peak>.03
-    lit,peak=sample(1.6)
+    lit,peak=sample(initial_output,1.6)
     assert lit==0 and peak<.001
 
-    second=render_revision(1.5)
+    second, revised_output=render_revision(1.5)
     assert first.read_bytes()==first_snapshot and second!=first
-    lit,peak=sample(.6)
+    assert initial_output != revised_output
+    assert media.media_fingerprint(initial_output)==initial_hash
+    lit,peak=sample(revised_output,.6)
     assert lit==0 and peak<.001
-    lit,peak=sample(1.6)
+    lit,peak=sample(revised_output,1.6)
     assert lit>100 and peak>.03
+
+
+def test_failed_revision_keeps_previous_export_downloadable(owned_sources, monkeypatch):
+    from factory.api import output as download_output
+
+    request = JobRequest(source=owned_sources[0]['source'], rights_confirmed=True, workflow='highlights',
+                         minimum=5, maximum=6, intervals=[(0, 5)], review_before_render=True,
+                         save_drive=False, captions=False, max_text_model_calls=0)
+    job = store.create(request.model_dump())
+    jid = job['id']
+    process(store.claim('fixture'))
+    original_plan = store.get(jid)['result']['edit_plan']
+    edits = {'id': original_plan['segments'][0]['id'], 'start_seconds': 0, 'end_seconds': 5}
+    approved = store.edit_plan(jid, original_plan['revision'], [edits], None, approve=True)
+    process(store.claim('fixture'))
+    done = store.get(jid)
+    assert done['state'] == 'READY', done['error']
+    old_name = done['result']['outputs'][0]['name']
+    path = config.SCRATCH / jid / old_name
+    before = media.media_fingerprint(path)
+
+    def fail_replacement(_source, replacement, *_args, **_kwargs):
+        assert path != replacement
+        assert media.media_fingerprint(path) == before
+        raise RuntimeError('Injected encoder failure')
+
+    edits['end_seconds'] = 5.5
+    store.edit_plan(jid, approved['revision'], [edits], None, approve=True)
+    with monkeypatch.context() as isolated:
+        isolated.setattr(media, 'render', fail_replacement)
+        process(store.claim('fixture'))
+    failed = store.get(jid)
+    assert failed['state'] == 'FAILED' and failed['error'] == 'Injected encoder failure'
+    assert media.media_fingerprint(path) == before
+    assert download_output(jid, old_name, None).path == path
+    assert store.retry(jid)
+    process(store.claim('fixture'))
+    recovered = store.get(jid)
+    assert recovered['state'] == 'READY', recovered['error']
+    new_output = recovered['result']['outputs'][0]
+    assert new_output['name'] != old_name and new_output['render_version'] == 2
+    assert media.media_fingerprint(path) == before
 
 
 def test_crossfade_overlaps_decoded_video_and_original_audio(tmp_path,monkeypatch):
@@ -295,8 +342,10 @@ def test_manual_caption_track_revises_without_speech_analysis(owned_sources,monk
     done=store.get(job['id'])
     assert done['state']=='READY',done['error']
     assert revised['segments'][0]['caption_revision']==3
-    corrected=output.read_text(encoding='utf-8-sig')
+    revised_output=output.parent/done['result']['outputs'][0]['caption_artifact']
+    corrected=revised_output.read_text(encoding='utf-8-sig')
     assert 'Corrected action' in corrected and 'First action' not in corrected
+    assert output.read_text(encoding='utf-8-sig')==initial
     evidence=json.loads((output.parent/'reproducibility.json').read_text(encoding='utf-8'))
     assert len(evidence['sources']['source-1']['sha256'])==64
     assert evidence['timeline_revision']==revised['revision']

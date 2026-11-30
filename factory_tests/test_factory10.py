@@ -118,6 +118,27 @@ def test_gameplay_processing_scans_every_window_and_skips_speech(workspace,monke
     assert repeated['result']['outputs'][0]['output_hash']==done['result']['outputs'][0]['output_hash']
 
 
+@pytest.mark.parametrize('analysis,call_limit,scores,degraded', [
+    ('gameplay_signals', 1, [None], True),
+    ('gameplay_narrative', 4, [65, None], True),
+    ('gameplay_signals', 1, [0], False),
+    ('gameplay_signals', 0, [None], False),
+    ('manual chronological intervals', 1, [None], False),
+])
+def test_jobs_report_incomplete_gameplay_visual_review(workspace, analysis, call_limit, scores, degraded):
+    from factory.api import get_job, jobs
+
+    job = store.create({'source': 'upload:owned.mp4', 'visual_model': 'test', 'max_visual_model_calls': call_limit})
+    claim = store.claim('fixture')
+    candidates = [{'semantic_score': score, 'editorial_review_required': True} for score in scores]
+    store.update(job['id'], claim['lease'], 'READY', result={'analysis': analysis, 'candidates': candidates})
+
+    for saved in (get_job(job['id']), jobs()[0]):
+        assert saved['state'] == 'READY'
+        assert saved['result']['candidates'] == candidates
+        assert (saved['result'].get('analysis_outcome') == 'visual_review_degraded') is degraded
+
+
 def test_visual_review_cannot_point_to_an_unseen_or_earlier_payoff():
     decision={'category':'unexpected_collision','observation':'Two cars touch','setup':'Two cars approach',
               'trigger_frame':2,'payoff_frame':3,'evidence_frames':[1,2,3],

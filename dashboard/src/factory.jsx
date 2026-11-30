@@ -193,6 +193,9 @@ function App() {
           {j.request.mode}
         </small>
         {j.error && <p className="error">{j.error}</p>}
+        {j.result.analysis_outcome === "visual_review_degraded" && (
+          <p className="warning">Візуальна перевірка неповна. Потрібен редакторський перегляд.</p>
+        )}
         {j.state==='QUEUED'&&settings?.workers.some(w=>w.resources?.memory_admission==='WAITING_MEMORY')&&<p className="warning">Воркер очікує вільної RAM. Закрийте зайві програми або виберіть меншу модель; завдання збережене в черзі.</p>}
       </div>
       <span className={"state " + j.state.toLowerCase()}>{j.state}</span>
@@ -420,6 +423,9 @@ function App() {
                     : chosen.result.analysis}
                 </p>
                 {chosen.result.selection_summary && <p className="muted">{chosen.result.selection_summary}</p>}
+                {chosen.result.analysis_outcome === "visual_review_degraded" && (
+                  <p className="warning">Локальна модель не підтвердила всі вибрані моменти. Перегляньте збережені уривки перед схваленням.</p>
+                )}
                 {chosen.result.signal_coverage && <small>
                   Візуальний і звуковий аналіз охопив {chosen.result.signal_coverage.scanned_seconds} з {chosen.result.signal_coverage.source_seconds} сек.
                 </small>}

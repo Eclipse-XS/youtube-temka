@@ -29,6 +29,10 @@ CHAPTER_TITLES = {'vehicles': ('Vehicles', 'Транспорт'), 'physics': ('P
                   'survival': ('Survival', 'Виживання'), 'interactions': ('Interactions', 'Взаємодії')}
 
 
+def output_suffix(generation):
+    return '' if generation == 1 else f'-v{generation}'
+
+
 @dataclass
 class SceneRender:
     candidate: dict

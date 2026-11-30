@@ -501,6 +501,7 @@ def replay_timeline(jid: str, revision: int):
 def edit_caption_cues(jid: str, segment_id: int):
     from .compilation import append_transcript
     from .models import CaptionCue
+    from .render_timeline import output_suffix
 
     job = get_job(jid)
     plan = job['result'].get('edit_plan') or {}
@@ -519,7 +520,8 @@ def edit_caption_cues(jid: str, segment_id: int):
         for index, scene in enumerate(timeline.get('segments', []), 1):
             if scene['segment_id'] != str(segment_id):
                 continue
-            retained = root/f'edit-clip-{index}.json'
+            suffix = output_suffix(job['result'].get('timeline_output_generation', 1))
+            retained = root/f'edit-clip-{index}{suffix}.json'
             offset = segment['source_offset']
             if (retained.is_file() and scene['source_id'] == segment['source_id'] and
                     scene['source_start_ms'] == round((offset+start)*1000) and scene['source_end_ms'] == round((offset+end)*1000)):
@@ -651,8 +653,9 @@ def metadata_history(jid:str,index:int):
 @app.get('/api/jobs/{jid}/files/{name}')
 def output(jid:str,name:str,request:Request):
     job=get_job(jid)
-    manifests={o['name']:o.get('drive') for o in job['result'].get('outputs',[])}
-    for item in job['result'].get('outputs',[]):
+    items = (job['result'].get('previous_timeline_outputs') or []) + job['result'].get('outputs',[])
+    manifests={item['name']:item.get('drive') for item in items}
+    for item in items:
         if item.get('thumbnail'):
             manifests[item['thumbnail']['name']]=item['thumbnail'].get('drive')
     manifests.update(job['result'].get('artifacts',{}))

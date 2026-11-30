@@ -81,6 +81,11 @@ def decode(row,db=None):
     item = dict(row)
     for k in ('request', 'result'):
         item[k] = json.loads(item[k])
+    request, result = item['request'], item['result']
+    if (request.get('visual_model') and request.get('max_visual_model_calls') != 0
+            and result.get('analysis') in ('gameplay_signals', 'gameplay_narrative')
+            and any(candidate.get('semantic_score') is None for candidate in result.get('candidates', []))):
+        result['analysis_outcome'] = 'visual_review_degraded'
     item.pop('lease', None)
     if db is not None:
         item['stages']=[dict(r) for r in db.execute('SELECT key,status,started,finished,current,total,unit,message FROM job_stages WHERE job=? ORDER BY started',(item['id'],))]
@@ -376,6 +381,7 @@ def edit_plan(jid, revision, edits, target, approve=False, *, branding=None, pre
         compile_scenes(timeline,request)
         if revising_local_output:
             result['previous_timeline_outputs'] = result.pop('outputs',[])
+            result['output_generation'] = result.get('output_generation', 1) + 1
             result.pop('clips_completed',None)
             result.pop('publishing_state',None)
         if approve:
@@ -408,6 +414,7 @@ def replay_timeline(jid, revision):
                 not timeline or timeline['revision'] != revision):
             raise InterruptedError('Only the current approved local timeline can be replayed')
         result['previous_timeline_outputs'] = result.pop('outputs',[])
+        result['output_generation'] = result.get('output_generation', 1) + 1
         result.pop('clips_completed',None)
         result.pop('publishing_state',None)
         now = time.time()
