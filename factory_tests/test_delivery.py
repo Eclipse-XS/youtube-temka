@@ -4,7 +4,7 @@ import json
 import pytest
 
 from factory import assets, config, delivery, drive, media, metadata, pipeline, retention, store
-from factory.api import Worker, claim as claim_worker
+from factory.api import Worker, claim as claim_worker, complete_local, output as get_output
 from factory.models import JobRequest
 
 
@@ -17,7 +17,8 @@ def storage(tmp_path, monkeypatch):
     monkeypatch.setenv('FFMPEG_ENCODER', 'x264')
 
 
-def test_failed_drive_delivery_retries_verified_local_package(storage, monkeypatch):
+@pytest.mark.parametrize('recovery', ['retry', 'local-only'])
+def test_failed_drive_delivery_recovers_verified_local_package(storage, monkeypatch, recovery):
     upload = config.SCRATCH / 'uploads' / 'owned.mp4'
     upload.parent.mkdir(parents=True)
     media.run([media.ffmpeg(), '-y', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
@@ -62,6 +63,7 @@ def test_failed_drive_delivery_retries_verified_local_package(storage, monkeypat
     assert blocked['state'] == 'BLOCKED', blocked['error']
     assert blocked['result']['failure']['code'] == 'DELIVERY_FAILED'
     assert blocked['result']['delivery_state'] == 'FAILED'
+    assert blocked['result']['can_complete_locally']
     assert not blocked['result'].get('cloud_verified')
     output = blocked['result']['outputs'][0]
     assert (root / output['name']).is_file()
@@ -78,6 +80,21 @@ def test_failed_drive_delivery_retries_verified_local_package(storage, monkeypat
     monkeypatch.setattr(media, 'render', forbidden)
     monkeypatch.setattr(metadata, 'generate_outputs', forbidden)
     monkeypatch.setattr(delivery, 'write_json_atomic', forbidden)
+    if recovery == 'local-only':
+        monkeypatch.setattr(drive, 'Drive', forbidden)
+        ready = complete_local(jid)
+        assert ready['state'] == 'READY' and ready['error'] is None
+        result = ready['result']
+        assert result['delivery_state'] == 'LOCAL_ONLY' and not result['cloud_verified']
+        assert 'failure' not in result and 'can_complete_locally' not in result
+        assert result['delivery_plan'] is None and result['delivery_worker'] is None
+        assert ready['request']['save_drive'] is False and ready['request']['publish_automatic'] is False
+        assert {item['name']: item['publishing_metadata']['version'] for item in result['outputs']} == first_versions
+        assert (root / result['outputs'][0]['edit_source']['local']).is_file()
+        assert get_output(jid, output['name'], None).path == root / output['name']
+        assert len(upload_attempts) == len(remote_files)
+        assert not store.retry(jid)
+        return
     assert store.retry(jid)
     assert store.get(jid)['result']['delivery_state'] == 'WAITING_WORKER'
     assert store.claim('other-worker') is None
@@ -118,6 +135,9 @@ def test_corrupt_saved_package_blocks_before_network(storage, monkeypatch, damag
     store.update(jid, initial['lease'], state='BLOCKED', result={'outputs': [output], 'delivery_plan': plan,
                                                                 'delivery_worker': 'remote-renderer'})
     monkeypatch.setattr(drive, 'Drive', lambda: pytest.fail('Invalid local package must never use Drive'))
+    with pytest.raises(ValueError):
+        store.complete_locally(jid)
+    assert store.get(jid)['state'] == 'BLOCKED'
     monkeypatch.setattr(pipeline, 'preflight', lambda: pytest.fail('Invalid local package must not trigger rendering'))
     monkeypatch.setattr(assets, 'manifest', lambda *_: pytest.fail('Delivery retry must not require render assets'))
     assert store.retry(jid)
@@ -128,6 +148,23 @@ def test_corrupt_saved_package_blocks_before_network(storage, monkeypatch, damag
     assert blocked['result']['failure']['code'] == 'DELIVERY_FAILED'
     assert blocked['result']['delivery_plan'] == plan
     assert root.is_dir()
+
+
+def test_local_completion_does_not_overwrite_concurrent_retry(storage, monkeypatch):
+    job = store.create({'source': 'upload:owned.mp4', 'save_drive': True})
+    jid = job['id']
+    claim = store.claim('renderer')
+    (config.SCRATCH / jid).mkdir()
+    store.update(jid, claim['lease'], state='BLOCKED', result={'delivery_plan': {}, 'delivery_worker': 'renderer'})
+
+    def verify(*_args):
+        assert store.retry(jid)
+        return []
+
+    monkeypatch.setattr(delivery, 'local_outputs', verify)
+    with pytest.raises(ValueError, match='changed during verification'):
+        store.complete_locally(jid)
+    assert store.get(jid)['state'] == 'QUEUED'
 
 
 def test_keeps_legacy_remote_metadata_bytes_and_retries_package_registration(storage, monkeypatch):

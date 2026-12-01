@@ -114,21 +114,50 @@ def saved_metadata_outputs(path, jid, outputs):
     return previous['outputs']
 
 
+def package_assets(plan):
+    if not isinstance(plan, dict) or plan.get('version') != 1 or plan.get('mode') not in ('shorts', 'longs'):
+        raise DeliveryError('Unsupported saved Drive delivery package')
+    return [asset for files in plan['files'].values() for asset in files.values()] + plan['artifacts']
+
+
+def verify_assets(root, assets):
+    for asset in assets:
+        if describe(root, asset['name']) != asset:
+            raise DeliveryError(f"Saved Drive delivery file changed: {asset['name']}. Restore it before retrying.")
+
+
+def local_outputs(root, plan, outputs):
+    try:
+        assets = package_assets(plan)
+        if not outputs or [item['name'] for item in outputs] != [item['name'] for item in plan['outputs']]:
+            raise DeliveryError('The saved package does not contain all job outputs')
+        for output in outputs:
+            video = plan['files'][output['name']]['video']
+            if (video['name'] != output['name'] or video['sha256'] != output['output_hash']
+                    or output.get('validation', {}).get('validated') is not True):
+                raise DeliveryError('The saved package does not match the validated export')
+        verify_assets(root, assets)
+        completed = deepcopy(outputs)
+        for output in completed:
+            editable = plan['files'][output['name']].get('editable')
+            if editable:
+                output['edit_source'] = {'local': editable['name']}
+        return completed
+    except (KeyError, TypeError, AttributeError) as error:
+        raise DeliveryError('The saved local package is incomplete') from error
+
+
 def upload(root, jid, plan, progress, update, *, verify_local=True):
     from .drive import Drive
 
-    if not isinstance(plan, dict) or plan.get('version') != 1 or plan.get('mode') not in ('shorts', 'longs'):
-        raise DeliveryError('Unsupported saved Drive delivery package')
+    assets = package_assets(plan)
     outputs = deepcopy(plan['outputs'])
-    assets = [asset for files in plan['files'].values() for asset in files.values()] + plan['artifacts']
     total = len(assets) + 1
     message = 'Checking saved local files' if verify_local else 'Opening the verified Drive package'
     progress.begin('drive', 'UPLOADING', total, 'files', message=message)
     progress.tick(0, total)
     if verify_local:
-        for asset in assets:
-            if describe(root, asset['name']) != asset:
-                raise DeliveryError(f"Saved Drive delivery file changed: {asset['name']}. Restore it before retrying.")
+        verify_assets(root, assets)
 
     drive = Drive()
     try:

@@ -402,6 +402,20 @@ def process(claim,assets=None,*,remote=False):
     heartbeat=threading.Thread(target=renew,daemon=True);heartbeat.start()
     try:
         request=JobRequest.model_validate(job['request'])
+        visual_reanalysis = job['result'].get('visual_reanalysis') or {}
+        if visual_reanalysis.get('status') == 'running':
+            from .visual_reanalysis import run
+            try:
+                run(job, request, progress, update, rank_gameplay)
+            except InterruptedError:
+                raise
+            except Exception:
+                message = 'Visual reanalysis failed. Check the original source and the local model before retrying.'
+                progress.done(status='failed', message=message, error_code='VISUAL_REANALYSIS_FAILED')
+                update(job['state'], result={'visual_reanalysis': {
+                    **visual_reanalysis, 'status': 'failed', 'error': message,
+                }})
+            return
         if job['result'].get('cloud_verified'):
             update('UPLOADING',result={'delivery_state':'VERIFIED'})
             finish_delivery()

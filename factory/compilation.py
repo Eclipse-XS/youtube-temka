@@ -91,10 +91,31 @@ def plan_gameplay(groups, count, target, source_preferences):
             return (quality + 6 * bool(theme_link) + 5 * bool(new_source) - shortage_penalty,
                     event['complete'], -event['source_start'])
 
+        def closes_with(first, second):
+            if first is second or not target * .95 <= duration + first[2] + second[2] <= target * 1.05:
+                return False
+            first_candidate, first_event, first_length, _ = first
+            second_candidate, second_event, second_length, _ = second
+            first_source, second_source = first_event['source_id'], second_event['source_id']
+            maximum = source_preferences[second_source].max_contribution
+            if first_source == second_source and maximum is not None:
+                if contributions[second_source] + first_length + second_length > maximum:
+                    return False
+            first_recording = first_candidate.get('source_fingerprint', first_source)
+            second_recording = second_candidate.get('source_fingerprint', second_source)
+            return (first_recording != second_recording or first_event['source_end'] <= second_event['source_start']
+                    or second_event['source_end'] <= first_event['source_start'])
+
         pool = [option for option in pool if fit(option)]
         if not pool:
             break
-        choice = max(pool, key=rank)
+        eligible = pool
+        remaining = count - len(selected)
+        if remaining <= 2:
+            # Near the end, prefer an intact sequence that can reach the target.
+            eligible = [option for option in pool if duration + option[2] >= target * .95 or
+                        (remaining == 2 and any(closes_with(option, other) for other in pool))] or pool
+        choice = max(eligible, key=rank)
         pool.remove(choice)
         candidate, event, length, _ = choice
         selected.append(choice)

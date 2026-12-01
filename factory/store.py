@@ -6,6 +6,7 @@ import uuid
 from collections import defaultdict
 from contextlib import contextmanager
 from . import config
+from . import visual_reanalysis
 
 
 @contextmanager
@@ -87,11 +88,16 @@ def decode(row,db=None):
     for k in ('request', 'result'):
         item[k] = json.loads(item[k])
     request, result = item['request'], item['result']
+    visual_reanalysis.merge_evidence(result)
     if (request.get('visual_model') and request.get('max_visual_model_calls') != 0
             and result.get('analysis') in ('gameplay_signals', 'gameplay_narrative')
             and any(candidate.get('semantic_score') is None for candidate in result.get('candidates', []))):
         result['analysis_outcome'] = 'visual_review_degraded'
+    if item['state'] in ('READY', 'REVIEW') and visual_reanalysis.available(request, result):
+        result['visual_reanalysis_available'] = True
     item.pop('lease', None)
+    if can_complete_locally(item, result) and (config.SCRATCH / item['id']).is_dir():
+        result['can_complete_locally'] = True
     if db is not None:
         item['stages']=[dict(r) for r in db.execute('SELECT key,status,started,finished,current,total,unit,message FROM job_stages WHERE job=? ORDER BY started',(item['id'],))]
     return item
@@ -182,6 +188,29 @@ def can_claim_remote(payload):
     return request['save_drive'] and all(not url.startswith('upload:') for url in urls)
 
 
+def queue_visual_reanalysis(jid):
+    with connect() as db:
+        db.execute('BEGIN IMMEDIATE')
+        row = db.execute('SELECT state,request,result,lease FROM jobs WHERE id=?', (jid,)).fetchone()
+        if row is None:
+            raise KeyError(jid)
+        result = json.loads(row['result'])
+        if visual_reanalysis.active(result):
+            return True
+        unresolved = {**result, 'candidates': [dict(item) for item in result.get('candidates', [])]}
+        visual_reanalysis.merge_evidence(unresolved)
+        if (row['state'] not in ('READY', 'REVIEW') or row['lease']
+                or not visual_reanalysis.available(json.loads(row['request']), unresolved)):
+            return False
+        retry = result.get('visual_reanalysis') or {}
+        now = time.time()
+        result['visual_reanalysis'] = {'status': 'queued', 'attempt': retry.get('attempt', 0) + 1,
+                                       'requested_at': now, 'evidence': retry.get('evidence', [])}
+        db.execute('UPDATE jobs SET result=? WHERE id=?', (json.dumps(result, ensure_ascii=False), jid))
+        db.execute('INSERT INTO events VALUES(?,?,?,?)', (jid, now, row['state'], 'Visual reanalysis queued'))
+        return True
+
+
 def claim(worker, remote=False):
     with connect() as db:
         db.execute('BEGIN IMMEDIATE')
@@ -189,6 +218,17 @@ def claim(worker, remote=False):
         expired = db.execute("SELECT id,state,result FROM jobs WHERE lease IS NOT NULL AND seen < ?", (now-120,))
         for item in expired:
             result = json.loads(item['result'])
+            retry = result.get('visual_reanalysis') or {}
+            if retry.get('status') == 'running':
+                message = 'Worker lease expired during visual reanalysis; retry the visual check'
+                retry.update(status='failed', error=message)
+                db.execute('UPDATE jobs SET result=?,lease=NULL,seen=? WHERE id=?',
+                           (json.dumps(result, ensure_ascii=False), now, item['id']))
+                db.execute('INSERT INTO events VALUES(?,?,?,?)', (item['id'], now, item['state'], message))
+                db.execute("UPDATE job_stages SET status='failed',finished=?,message=? WHERE job=? AND key='visual_reanalysis' AND status='running'",
+                           (now, message, item['id']))
+                finish_open_operations(db, item['id'], now, 'failed', 'WORKER_LEASE_EXPIRED')
+                continue
             # Drive may have accepted a write before the worker lost its lease.
             retryable = item['state'] != 'UPLOADING' or bool(result.get('cloud_verified'))
             message = ('Worker lease expired; checkpoints retained' if retryable else
@@ -206,15 +246,25 @@ def claim(worker, remote=False):
             finish_open_operations(db,item['id'],now,'failed',failure['code'])
         if db.execute('SELECT 1 FROM jobs WHERE worker=? AND lease IS NOT NULL',(worker,)).fetchone():
             return None
-        rows = db.execute("""SELECT id,request,json_type(result,'$.preview_pending') AS preview_type
-                          FROM jobs WHERE state='QUEUED' AND cancelled=0
-                          AND coalesce(json_extract(result,'$.retry_at'),0)<=?
-                          AND coalesce(json_extract(result,'$.delivery_worker'),?)=?
-                          ORDER BY created""", (now,worker,worker))
+        rows = db.execute("""SELECT id,request,state,json_type(result,'$.preview_pending') AS preview_type
+                          FROM jobs WHERE cancelled=0 AND lease IS NULL AND (
+                              (state='QUEUED' AND coalesce(json_extract(result,'$.retry_at'),0)<=?
+                               AND coalesce(json_extract(result,'$.delivery_worker'),?)=?)
+                              OR (? AND state IN ('READY','REVIEW')
+                                  AND json_extract(result,'$.visual_reanalysis.status')='queued')
+                          ) ORDER BY CASE WHEN state='QUEUED' THEN created
+                                ELSE json_extract(result,'$.visual_reanalysis.requested_at') END""", (now,worker,worker,not remote))
         row = next((r for r in rows if not remote or (r['preview_type']!='object' and can_claim_remote(r['request']))),None)
         if not row:
             return None
         lease = uuid.uuid4().hex
+        if row['state'] != 'QUEUED':
+            db.execute("""UPDATE jobs SET worker=?,lease=?,seen=?,
+                       result=json_set(result,'$.visual_reanalysis.status','running') WHERE id=?""",
+                       (worker, lease, now, row['id']))
+            db.execute('INSERT INTO events VALUES(?,?,?,?)', (row['id'], now, row['state'], 'Visual reanalysis started'))
+            return {'job': decode(db.execute('SELECT * FROM jobs WHERE id=?', (row['id'],)).fetchone()),
+                    'lease': lease, 'model_usage': {}}
         db.execute("UPDATE jobs SET state='PROBING',error=NULL,worker=?,lease=?,seen=?,result=json_remove(result,'$.retry_at') WHERE id=?", (worker,lease,now,row['id']))
         db.execute('INSERT INTO events VALUES(?,?,?,?)',(row['id'],time.time(),'PROBING','Lease assigned to '+worker))
         usage = db.execute('''SELECT
@@ -312,7 +362,15 @@ def events(jid):
 
 def cancel(jid):
     with connect() as db:
+        db.execute('BEGIN IMMEDIATE')
         now=time.time()
+        row = db.execute('SELECT state,result FROM jobs WHERE id=?', (jid,)).fetchone()
+        if row is not None and visual_reanalysis.active(json.loads(row['result'])):
+            db.execute("UPDATE jobs SET lease=NULL,seen=?,result=json_set(result,'$.visual_reanalysis.status','cancelled') WHERE id=?", (now,jid))
+            db.execute('INSERT INTO events VALUES(?,?,?,?)', (jid,now,row['state'],'Visual reanalysis cancelled'))
+            db.execute("UPDATE job_stages SET status='cancelled',finished=? WHERE job=? AND key='visual_reanalysis' AND status='running'", (now,jid))
+            finish_open_operations(db,jid,now,'cancelled','OPERATOR_CANCELLED')
+            return
         cur=db.execute("UPDATE jobs SET cancelled=1,state='CANCELLED',lease=NULL,seen=? WHERE id=? AND state NOT IN ('READY','PUBLISHED','CANCELLED')", (now,jid))
         if cur.rowcount:
             db.execute('INSERT INTO events VALUES(?,?,?,?)',(jid,now,'CANCELLED','Cancelled by operator'))
@@ -336,6 +394,48 @@ def retry(jid):
         return cur.rowcount == 1
 
 
+def can_complete_locally(row, result):
+    return (row['state'] in ('FAILED', 'BLOCKED', 'CANCELLED') and not result.get('cloud_verified')
+            and isinstance(result.get('delivery_plan'), dict))
+
+
+def complete_locally(jid):
+    from .delivery import local_outputs
+
+    with connect() as db:
+        row = db.execute('SELECT state,request,result,lease,seen FROM jobs WHERE id=?', (jid,)).fetchone()
+    if row is None:
+        raise KeyError(jid)
+    result = json.loads(row['result'])
+    if row['lease'] is not None or not can_complete_locally(row, result):
+        raise ValueError('Only jobs with a saved, unverified Drive delivery package can be completed locally')
+    root = config.SCRATCH / jid
+    if not root.is_dir():
+        raise ValueError('The delivery package is not on the controller. Restore its workspace here or retry on the original worker.')
+    # Verify potentially large files without holding the queue write lock.
+    outputs = local_outputs(root, result['delivery_plan'], result.get('outputs'))
+    request = json.loads(row['request'])
+    request.update(save_drive=False, publish_automatic=False)
+    for key in ('failure', 'upload_asset', 'automatic_retries', 'retry_at'):
+        result.pop(key, None)
+    result.update(outputs=outputs, delivery_state='LOCAL_ONLY', delivery_plan=None, delivery_worker=None,
+                  cloud_verified=False)
+    message = 'Verified package kept locally by operator'
+    with connect() as db:
+        db.execute('BEGIN IMMEDIATE')
+        latest = db.execute('SELECT state,request,result,lease,seen FROM jobs WHERE id=?', (jid,)).fetchone()
+        if latest is None or tuple(latest) != tuple(row):
+            raise ValueError('The job changed during verification. Reload before trying again.')
+        now = time.time()
+        db.execute("UPDATE jobs SET state='READY',request=?,result=?,error=NULL,current=NULL,total=NULL,"
+                   "cancelled=0,seen=? WHERE id=?",
+                   (json.dumps(request, ensure_ascii=False), json.dumps(result, ensure_ascii=False), now, jid))
+        db.execute('INSERT INTO events VALUES(?,?,?,?)', (jid, now, 'READY', message))
+        db.execute("""INSERT INTO job_stages VALUES(?, 'drive', 'skipped', ?, ?, NULL, NULL, NULL, ?)
+                    ON CONFLICT(job,key) DO UPDATE SET status='skipped',finished=excluded.finished,
+                    current=NULL,total=NULL,unit=NULL,message=excluded.message""", (jid, now, now, message))
+
+
 def edit_plan(jid, revision, edits, target, approve=False, *, branding=None, preview=False):
     from .assets import asset_path
     from .models import JobRequest, TimelineCaptionTrack, TimelineCard
@@ -347,6 +447,8 @@ def edit_plan(jid, revision, edits, target, approve=False, *, branding=None, pre
         if row is None:
             raise KeyError(jid)
         result = json.loads(row['result'])
+        if visual_reanalysis.active(result):
+            raise InterruptedError('Finish or cancel visual reanalysis before changing the timeline.')
         plan = result.get('edit_plan')
         request = JobRequest.model_validate_json(row['request'])
         revising_local_output = row['state']=='READY' and not request.save_drive
@@ -443,6 +545,8 @@ def replay_timeline(jid, revision):
         if row is None:
             raise KeyError(jid)
         result = json.loads(row['result'])
+        if visual_reanalysis.active(result):
+            raise InterruptedError('Finish or cancel visual reanalysis before replaying the timeline.')
         timeline = result.get('render_timeline')
         if (row['state'] != 'READY' or json.loads(row['request']).get('save_drive',True) or
                 not timeline or timeline['revision'] != revision):
@@ -509,7 +613,8 @@ def preferences(channel):
 def source_in_use(source,exclude):
     # Never use the paginated UI list to decide whether an original may go away.
     with connect() as db:
-        return db.execute("""SELECT 1 FROM jobs WHERE id<>? AND state<>'READY' AND
+        return db.execute("""SELECT 1 FROM jobs WHERE id<>? AND
+                            (state<>'READY' OR json_extract(result,'$.visual_reanalysis.status') IN ('queued','running')) AND
                             (json_extract(request,'$.source')=? OR EXISTS (
                               SELECT 1 FROM json_each(jobs.request,'$.sources')
                               WHERE json_extract(value,'$.source')=?)) LIMIT 1""",

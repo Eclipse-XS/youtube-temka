@@ -457,6 +457,17 @@ def job_operations(jid:str,limit:int=200,offset:int=0):
     return store.operations(jid,limit,offset)
 
 
+@app.post('/api/jobs/{jid}/visual-reanalysis', status_code=202)
+def queue_visual_reanalysis(jid: str):
+    try:
+        accepted = store.queue_visual_reanalysis(jid)
+    except KeyError:
+        raise HTTPException(404, 'Job not found') from None
+    if not accepted:
+        raise HTTPException(409, 'No unresolved visual evidence is available for reanalysis on this job')
+    return get_job(jid)
+
+
 @app.post('/api/jobs/{jid}/cancel')
 def cancel(jid:str):
     store.cancel(jid)
@@ -467,6 +478,17 @@ def cancel(jid:str):
 def retry(jid:str):
     if not store.retry(jid):
         raise HTTPException(409,'Only failed, blocked or cancelled jobs can be retried')
+    return get_job(jid)
+
+
+@app.post('/api/jobs/{jid}/complete-local')
+def complete_local(jid: str):
+    try:
+        store.complete_locally(jid)
+    except KeyError:
+        raise HTTPException(404, 'Job not found') from None
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from None
     return get_job(jid)
 
 

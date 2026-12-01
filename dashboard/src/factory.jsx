@@ -184,6 +184,37 @@ function App() {
   const outputs = jobs.flatMap((j) =>
     (j.result.outputs || []).map((o, i) => ({ ...o, job: j, index: i })),
   );
+  const visualReanalysis = (job, showEvidence = false) => {
+    const retry = job.result.visual_reanalysis;
+    const active = ["queued", "running"].includes(retry?.status);
+    const observations = showEvidence && retry?.evidence?.length
+      ? (job.result.candidates || []).filter(candidate => candidate.semantic_score != null && candidate.visual_review?.observation)
+      : [];
+    const change = (action) => act(async () => {
+      await post(`/jobs/${job.id}/${action}`);
+      await refresh();
+    });
+    return <>
+      {retry?.status === "queued" && <small role="status">Візуальна перевірка очікує воркера.</small>}
+      {retry?.status === "running" && <small role="status">Виконується повторна візуальна перевірка.</small>}
+      {['completed','incomplete'].includes(retry?.status) && (
+        <small role="status">Модель підтвердила {retry.confirmed} із {retry.pending} моментів.</small>
+      )}
+      {!!retry?.source_unavailable && <small className="warning">Частина вихідних файлів відсутня або змінилася.</small>}
+      {retry?.status === "failed" && <small className="warning">{retry.error}</small>}
+      {observations.length > 0 && <details>
+        <summary>Спостереження моделі</summary>
+        <ul>{observations.map((candidate, index) => (
+          <li key={index}>{candidate.start_seconds.toFixed(1)}–{candidate.end_seconds.toFixed(1)} с · {candidate.visual_review.observation}</li>
+        ))}</ul>
+      </details>}
+      {active ? (
+        <button type="button" onClick={() => change("cancel")}>Скасувати візуальну перевірку</button>
+      ) : job.result.visual_reanalysis_available && (
+        <button type="button" onClick={() => change("visual-reanalysis")}>Повторити візуальну перевірку</button>
+      )}
+    </>;
+  };
   const jobRow = (j) => (
     <article className="job" key={j.id}>
       <div>
@@ -193,9 +224,11 @@ function App() {
           {j.request.mode}
         </small>
         {j.error && <p className="error">{j.error}</p>}
+        {j.result.delivery_state === "LOCAL_ONLY" && <small>Збережено локально · доставку на Google Drive зупинено.</small>}
         {j.result.analysis_outcome === "visual_review_degraded" && (
           <p className="warning">Візуальна перевірка неповна. Потрібен редакторський перегляд.</p>
         )}
+        {visualReanalysis(j)}
         {j.state==='QUEUED'&&settings?.workers.some(w=>w.resources?.memory_admission==='WAITING_MEMORY')&&<p className="warning">Воркер очікує вільної RAM. Закрийте зайві програми або виберіть меншу модель; завдання збережене в черзі.</p>}
       </div>
       <span className={"state " + j.state.toLowerCase()}>{j.state}</span>
@@ -228,6 +261,12 @@ function App() {
         >
           Відкрити
         </button>
+        {j.result.can_complete_locally && (
+          <button type="button" onClick={() => act(async () => {
+            await post(`/jobs/${j.id}/complete-local`);
+            await refresh();
+          })}>Завершити локально</button>
+        )}
         {["FAILED", "BLOCKED", "CANCELLED"].includes(j.state) ? (
           <button
             onClick={() =>
@@ -240,7 +279,7 @@ function App() {
             Повторити
           </button>
         ) : (
-          !["READY"].includes(j.state) && (
+          !["READY"].includes(j.state) && !["queued", "running"].includes(j.result.visual_reanalysis?.status) && (
             <button
               onClick={() =>
                 act(async () => {
@@ -426,6 +465,7 @@ function App() {
                 {chosen.result.analysis_outcome === "visual_review_degraded" && (
                   <p className="warning">Локальна модель не підтвердила всі вибрані моменти. Перегляньте збережені уривки перед схваленням.</p>
                 )}
+                {visualReanalysis(chosen, true)}
                 {chosen.result.signal_coverage && <small>
                   Візуальний і звуковий аналіз охопив {chosen.result.signal_coverage.scanned_seconds} з {chosen.result.signal_coverage.source_seconds} сек.
                 </small>}

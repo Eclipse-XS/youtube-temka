@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "sources": [
+    {"id": "bumps", "session": "neverball-1", "authorized": true, "file": "neverball-1.mp4"},
+    {"id": "corners", "session": "neverball-2", "authorized": true, "file": "neverball-2.mp4"}
+  ],
+  "positive_events": [],
+  "negative_examples": [],
+  "jobs": [
+    {"id": "01-highlights", "split": "development", "kind": "shorts", "k": 1,
+     "windows": [{"source": "bumps", "start": 2, "end": 14}], "settings": {"minimum": 5, "maximum": 7}},
+    {"id": "02-story", "split": "development", "kind": "story", "k": 1, "parts": 2, "overlap": 0.5,
+     "windows": [{"source": "bumps", "start": 2, "end": 12}], "settings": {"minimum": 5, "maximum": 7}},
+    {"id": "03-longs", "split": "development", "kind": "longs",
+     "windows": [{"source": "bumps", "start": 0, "end": 20}, {"source": "corners", "start": 0, "end": 20}],
+     "settings": {"minimum": 5, "maximum": 10, "count": 4, "target_duration": 20}},
+    {"id": "04-highlights", "split": "development", "kind": "shorts", "k": 1,
+     "windows": [{"source": "corners", "start": 4, "end": 16}], "settings": {"minimum": 5, "maximum": 7}},
+    {"id": "05-revision-recovery", "split": "development", "kind": "edit", "cancel_revision": true,
+     "windows": [{"source": "bumps", "start": 4, "end": 17}], "settings": {"minimum": 5, "maximum": 7}},
+    {"id": "06-highlights", "split": "development", "kind": "shorts", "k": 1,
+     "windows": [{"source": "bumps", "start": 2, "end": 14}], "settings": {"minimum": 5, "maximum": 7}},
+    {"id": "07-story", "split": "development", "kind": "story", "k": 1, "parts": 2, "overlap": 0.5,
+     "windows": [{"source": "corners", "start": 3, "end": 13}], "settings": {"minimum": 5, "maximum": 7}},
+    {"id": "08-longs", "split": "development", "kind": "longs",
+     "windows": [{"source": "corners", "start": 0, "end": 20}, {"source": "bumps", "start": 0, "end": 20}],
+     "settings": {"minimum": 5, "maximum": 10, "count": 4, "target_duration": 20}},
+    {"id": "09-highlights", "split": "development", "kind": "shorts", "k": 1,
+     "windows": [{"source": "corners", "start": 2, "end": 17}], "settings": {"minimum": 5, "maximum": 8}},
+    {"id": "10-highlights", "split": "development", "kind": "shorts", "k": 1,
+     "windows": [{"source": "bumps", "start": 12, "end": 23}], "settings": {"minimum": 5, "maximum": 7}}
+  ]
+}

@@ -244,6 +244,22 @@ def test_gameplay_plan_links_sources_and_leaves_unsupported_beats_empty():
     assert plan_gameplay([scarce],3,30,prefs)[:2]==([],0)
 
 
+def test_gameplay_compilation_preserves_intact_candidates_that_can_reach_target():
+    from factory.compilation import plan_gameplay
+    from factory.models import CompilationSource
+
+    def candidate(source, duration, score):
+        return {'source_id': source, 'start_seconds': 0, 'end_seconds': duration,
+                'event_seconds': 2, 'score': score}
+
+    first = [candidate('a', 8, 96), candidate('a', 6, 90)]
+    second = [candidate('b', 5, 88), candidate('b', 6, 72)]
+    preferences = {source: CompilationSource(source=f'upload:{source}.mp4') for source in ('a', 'b')}
+    selected, duration, plan = plan_gameplay([first, second], 2, 12, preferences)
+    assert [(item['source_id'], item['end_seconds']) for item in selected] == [('a', 6), ('b', 6)]
+    assert duration == 12 and plan['source_contributions'] == {'a': 6, 'b': 6}
+
+
 def test_gameplay_compilation_rejects_duplicate_recording_ranges_across_source_ids():
     from factory.compilation import plan_gameplay
     from factory.models import CompilationSource
