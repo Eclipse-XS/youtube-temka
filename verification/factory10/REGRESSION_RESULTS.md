@@ -1,0 +1,90 @@
+# Factory 10 regression verification
+
+## Continuation after `3a52433`
+
+- The delivery and recovery suite passed 24 tests, including corrupted packages and a retry queued during local verification. An isolated Chrome session completed a job locally after an injected Drive error, preserved the editable source and played the exact original MP4. The SHA-256 stayed unchanged. No browser exceptions occurred. Local evidence `scratch/f10-local-final-smoke/results.json`.
+- The closing-scenes regression reached the 12-second target with two intact six-second scenes from different recordings. An independent Neverball probe had only two admissible seven-second scenes for its 12-second target. It correctly disclosed the shortfall. Those inputs cannot meet the target within 5% using both complete scenes.
+- The local reliability pilot on frozen application `3a52433` ran all ten declared jobs to `READY`. It verified 12 decoded outputs, exact Story overlap and coverage, two two-source Longs at 20.021 seconds each, and an edited export after an injected preview cancellation and retry. The second process reopened five prior jobs and checked that their file hashes matched. The pilot used local Neverball captures and disabled vision. Local evidence `scratch/f10-dec01-pilot-approved-plan/evidence/results.json`.
+- The pilot repeated on the tracked `4987290` snapshot and passed all ten jobs and all five reopened jobs. It verified 12 exports and two two-source Longs at 20.021 seconds each. The recorded job times sum to 220.599 seconds. Local evidence `scratch/f10-continuation-frozen-pilot/evidence/results.json`.
+- Visual reanalysis and recovery passed 27 focused tests after the missing-source check. The tests used FFmpeg frames and controlled model decisions. The Ollama probe and pilot harness checks passed their offline cases. The model and authenticated delivery still require live verification.
+- The Windows suite reported 257 passes and one missing-source reanalysis failure because it loaded the implementation before the fix. The final `a5c05d8` code passed all three focused reanalysis tests, including the failed case. Vite and both CPU and GPU Compose configuration checks passed.
+
+Reproduce the ten-job development pilot with a new output path and the two authorized Neverball recordings already used for development.
+
+```powershell
+.venv/Scripts/python.exe -m verification.factory10.development_pilot --corpus-root verification/test-output/gameplay-inputs --output scratch/f10-pilot-repeat
+```
+
+## 2026-12-01 integration verification
+
+- The Windows `factory_tests` suite passed 247 tests in 325.03 seconds during integration. After the final Drive compatibility and retention changes, the delivery, Drive and core suites passed a focused 26-test rerun. The Factory dashboard production build and both CPU and GPU Compose configuration checks passed. The Docker engine was stopped, so the broader Linux regression was not rerun.
+- The clean `f2b72ee` baseline passed 36 focused Factory 10 and inference tests before integration. The first checkpoint passed all 28 workflow, cleanup and recovery tests, including a failed replacement render that preserved the prior MP4 and a browser-download route that still served it.
+- At the `76ed2dd` checkout, an isolated Chrome smoke authenticated, uploaded a generated 14-second MP4, submitted through Create and reached `READY` in Jobs. Jobs and Editor both showed incomplete visual review after the model request failed. Chrome played the 8-second output at 1080×1920. Media validation decoded 240 video frames and 768,000 audio samples. This run exercised Gameplay Highlights end to end and inspected Story and Longs controls. The smoke ran in a shared checkout during integration. Local report `scratch/f10-browser-dec01-54bd31c7/results.json`.
+- The Neverball development rerun produced three `READY` outputs with durations of 10.000, 20.021 and 10.000 seconds. These cover a Short, a two-source Longs export and a Short revision with proxy. Per-job wall times were 22.339, 28.703 and 42.550 seconds. This was a development run on two authorized local recordings with visual inference disabled. Local report `verification/test-output/f10-dec01-integrated-development/results.json`.
+- The controlled Drive suite passed 26 tests, including a lost upload response, preservation of pre-upgrade metadata bytes, and recovery after retention registration failed. The live provider remains unverified. The migration rehearsal preserved the older SQLite job and restored the pre-upgrade backup in a separate directory. [Deployment and rollback](DEPLOYMENT_AND_ROLLBACK.md)
+- Two isolated Chrome sessions verified that Create saved Shorts revision 1, read and applied its subtitle style and layout from a fresh browser context, and saved separate Longs revisions 1 and 2. The Shorts style remained available without a browser-local copy. This smoke did not render branded media. Local report `scratch/f10-brand-browser-dec01-fdc3ae77/results.json`.
+- The release runner rejected the empty acceptance corpus and blocked the physical 4 GiB RTX 3050 test. The current host reported 6,144 MiB VRAM. Live Drive and YouTube checks were not run. Local report `verification/test-output/f10-dec01-release-gates/results.json`.
+
+## Stable-candidate verification on 2026-11-25
+
+- The Linux baseline at `ad163576e3037fbf883bd9b4f3cabb812ba7f124` passed 2,307 tests, skipped 66 and failed zero in 214.06 seconds. The existing worker image ran a tracked read-only snapshot with the documented Linux regression dependencies.
+- Candidate `3a713c91885caed50c082d092fe99c1af3d16ab2` passed 2,313 Linux tests, skipped 66 and failed zero in 249.77 seconds. The latest code passed all 14 Factory 10 tests on Windows, including six new regressions for localized motion, black lead-ins, budget fairness and adaptive frame indices, overlapping source ranges, one-to-one detection scoring and the 100 ms A/V end-alignment check.
+- The first run at `ac32ab0f2780e83d5b60e19a83cd7474eb28d122` passed 2,312, skipped 66 and failed one in 242.18 seconds. `test_resume_scan_reads_manifests_off_the_loop` recorded a 163 ms stall against a strict 150 ms limit while the isolated vision and browser workloads were active. The test and upstream queue implementation are identical to the baseline.
+- After stopping the separate vision and browser workloads, the affected test passed in 2.41 seconds. The full repeat at the same `ac32ab0` revision passed 2,313, skipped 66 and failed zero in 208.51 seconds. The local logs are `scratch/f10-stable-regression-ac32ab0.log` and `scratch/f10-stable-regression-ac32ab0-isolated.log`.
+- The dashboard production build and both CPU/GPU Compose configurations passed. ESLint for the changed Create page reported the same 12 pre-existing errors and two warnings at the baseline and candidate.
+- The isolated Linux regression command pins the implementation SHA in the snapshot and reproducibility metadata.
+
+```powershell
+$factory10Commit = 'ac32ab0f2780e83d5b60e19a83cd7474eb28d122'
+git archive --format=tar -o scratch/f10-stable-release-ac32ab0.tar $factory10Commit
+$factory10Snapshot = (Resolve-Path scratch/f10-stable-release-ac32ab0.tar).Path
+docker run --rm --user root --env PYTHON_DOTENV_DISABLED=1 --env FACTORY_BUILD_COMMIT=$factory10Commit --mount "type=bind,source=$factory10Snapshot,target=/snapshot.tar,readonly" --entrypoint sh youtube-temka-worker:latest -lc 'set -e; mkdir -p /tmp/repo /data/scratch; tar -xf /snapshot.tar -C /tmp/repo; cd /tmp/repo; python -m pip install -q --no-cache-dir -r requirements-billing.txt boto3==1.43.4 Pillow==13.0.0 google-genai==1.75.0 py3langid==0.3.0; python -m pytest -q factory_tests tests'
+```
+
+The representative ten-job pilot requires held-out local and remote gameplay and private Drive access. Predeclare the jobs in the manifest, run them consecutively with the final build and retain their outputs and final states. Include gameplay Shorts, multi-source Longs, captioned and silent inputs, a remote input, an edited rerender, and successful storage delivery. The current isolated Neverball run does not meet the production workload mix.
+
+## Continuation verification
+
+The current implementation was tested in the existing Linux Factory worker
+image from a tracked repository snapshot at
+`dbe0f229fb3276f074aa4de64abbdfc4a6d27e17`. The snapshot excludes local
+secrets and host state. The full Linux run reported 2,307 passed, 66 skipped
+and zero failed in 450.16 seconds. It includes the two previously blocked
+subtitle API checks. The Factory dashboard build, edited editor lint and
+Compose configuration passed.
+
+```powershell
+git archive --format=tar -o scratch/factory10-final-linux.tar dbe0f229fb3276f074aa4de64abbdfc4a6d27e17
+$snapshot=(Resolve-Path scratch/factory10-final-linux.tar).Path
+docker run --rm --user root --env FACTORY_BUILD_COMMIT=dbe0f229fb3276f074aa4de64abbdfc4a6d27e17 --mount "type=bind,source=$snapshot,target=/snapshot.tar,readonly" --entrypoint sh youtube-temka-worker:latest -lc 'set -e; mkdir -p /tmp/repo /data/scratch; tar -xf /snapshot.tar -C /tmp/repo; cd /tmp/repo; python -m pip install -q --no-cache-dir -r requirements-billing.txt boto3==1.43.4 Pillow==13.0.0 google-genai==1.75.0 py3langid==0.3.0; PYTHON_DOTENV_DISABLED=1 python -m pytest -q factory_tests tests'
+```
+
+## Earlier Factory 10 milestone
+
+Run from the repository root with the Factory virtual environment.
+
+```powershell
+.venv/Scripts/python.exe -m pytest factory_tests -xq -p no:cacheprovider --basetemp scratch/f10-verified
+.venv/Scripts/python.exe -m pytest factory_tests/test_factory10.py factory_tests/test_workflows.py -xq -p no:cacheprovider --basetemp scratch/f10-recheck
+.venv/Scripts/python.exe -m compileall -q factory
+docker compose config --quiet
+Set-Location dashboard
+npm run build -- --config vite.factory.config.js
+```
+
+The full Factory run passed 196 tests in 169.75 seconds. The focused Factory
+run passed nine tests. It covers operation persistence and
+attempts, cancellation, streamed model metrics, model budgets after retry,
+rendering a full-range gameplay scan, visual evidence schema checks, reusable
+word timings, compilation edit revisions, and restart recovery. The dashboard
+production build, Compose configuration and Python compilation passed.
+
+Five tests in `tests/test_caption_presets.py` passed. The Factory environment
+initially lacked `boto3`. After installing the pinned dependency under the
+ignored scratch directory and rerunning with the local `.env` disabled, two
+app-level tests remained blocked by the upstream worker's POSIX-only `fcntl`
+import on Windows.
+
+An earlier run exposed a render-path import shadowing bug. The implementation
+was corrected and tested again. Windows FastAPI TestClient needs permission to
+use localhost sockets. Its fixture data lives in isolated scratch directories.
