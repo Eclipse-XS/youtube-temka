@@ -75,7 +75,10 @@ def run(job, request, progress, update, rank_gameplay):
         resolution = source_record.get('resolution') or result.get('actual_resolution') or 480
         review_resolution = max((r for r in metadata.get('resolutions', []) if r <= min(resolution, 480)), default=resolution)
         if source.startswith('upload:'):
-            identity = stage_cache.source_identity(source)
+            try:
+                identity = stage_cache.source_identity(source)
+            except (OSError, ValueError):
+                identity = None
             if identity is None or (metadata.get('local_identity') and metadata['local_identity'] != identity):
                 skipped += 1
                 continue
