@@ -2,6 +2,13 @@
 
 **FACTORY_10_RELEASE_CANDIDATE_BLOCKED**
 
+## Continuation after `3a52433`
+
+- Jobs can finish a verified local package after a Drive failure, and Jobs and Editor can retry gameplay evidence without replacing the approved export. The isolated Chrome test played the same MP4 after local completion. [Regression results](REGRESSION_RESULTS.md)
+- Longs selection now keeps intact closing scenes that can reach a feasible target. The Ollama experiment requires distinct cold and warm inputs, explicit CUDA projector evidence and a separate real Factory worker check. [Architecture decisions](ARCHITECTURE_DECISIONS.md) · [Ollama procedure](ollama-refresh/README.md)
+- The isolated development pilot passed ten jobs with 12 validated local outputs on `3a52433` and repeated successfully on `4987290`. It reopened SQLite from a fresh process, preserved a prior export through cancellation and completed all three primary workflows. The production pilot still requires real vision, remote input, Drive and a deployed service restart. [Pilot evidence and command](REGRESSION_RESULTS.md)
+- The 6 GiB development GPU, stopped Docker engine and empty annotated manifest still block production inference, held-out editorial acceptance and the deployed lifecycle rehearsal. Private Drive and authorized YouTube checks remain open. [Target hardware](TARGET_HARDWARE.md) · [Deployment and rollback](DEPLOYMENT_AND_ROLLBACK.md)
+
 ## December 1 integration checkpoint
 
 The local `codex/factory-10-rtx3050` branch uses `f2b72ee` from the primary repository as its integration base. The account can write to the PR's source fork. Verified checkpoints are fast-forwarded to `denusbtw/youtube-temka:codex/factory-10`, the existing [draft PR #4](https://github.com/Eclipse-XS/youtube-temka/pull/4).

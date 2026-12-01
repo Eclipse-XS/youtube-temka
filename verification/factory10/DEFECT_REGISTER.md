@@ -16,15 +16,18 @@ Current integration base: `f2b72ee418090a232dd475ba6cf8396f48b0f174` plus the ch
 - **F10-015 · P1 · A Drive retry could repeat completed local work.** A persisted package allows delivery-only recovery. The isolated test covers a lost provider response and checks that probing, ASR and rendering are skipped. Live Drive verification remains open under F10-008.
 - **F10-016 · P1 · Repeated Create requests could enqueue duplicate jobs.** A submission key is persisted atomically with its job. Matching retries return the existing job. Changed inputs with the same key receive `409`. The isolated API suite covers both paths and concurrent submissions.
 - **F10-017 · P1 · Partial visual inference lacked a job-level indicator.** Jobs and Editor show when gameplay selection used unconfirmed candidates. A real Chrome smoke verified both notices, a completed fallback render and playback with vision deliberately unavailable.
+- **F10-018 · P1 · A completed local export could stay blocked on Drive.** Jobs can complete a saved package locally after verification. The regression rejects corrupt files and concurrent state changes. Chrome played the unchanged export after the local completion action.
+- **F10-019 · P1 · Greedy closing scenes could miss a reachable Longs target.** With two slots left, a longer high-scoring candidate could prevent every valid finish. Closing selection now prefers an intact target-length combination when one fits source and overlap constraints. The regression reaches 12 seconds using two 6-second scenes.
+- **F10-020 · P1 · Failed gameplay verification had no targeted retry.** Jobs and Editor can revisit unresolved selected intervals with a bounded new attempt. The regression verifies that cancellation and a lost lease preserve the previous timeline and output. Live inference remains open under F10-007.
 
 ## Open P1 release gaps
 
 1. **F10-006 · Editorial acceptance.** The authorized GTA development and held-out sets with annotations are missing. Run the corpus acceptance and independent review for detection, automatic editing, full Longs, hooks, captions and final media. [Editorial acceptance](EDITORIAL_ACCEPTANCE.md)
 2. **F10-007 · Live vision, target environment and throughput.** The available RTX 3050 reports 6,144 MiB. The final development probe timed out after 180 seconds without a visual response fragment. The first-token delay needs investigation on the 4,096 MiB target before awarding production time or model quality points. The 280-minute incident lacks a reproducible input and log pair. [Performance](PERFORMANCE.md) · [Target hardware](TARGET_HARDWARE.md)
 3. **F10-008 · Live Drive.** The private destination and authorized credential pair are unavailable. Run one Short and one Longs upload and verify the checksums. [Deployment and rollback](DEPLOYMENT_AND_ROLLBACK.md)
-4. **F10-009 · Reliability pilot.** The predeclared ten consecutive representative jobs have not run. Include the remote, captioned, silent, Longs, edited and Drive cases with one tested build. [Regression results](REGRESSION_RESULTS.md)
+4. **F10-009 · Reliability pilot.** The ten-job local development pilot passed. The production run still needs remote retrieval, live vision, private Drive and a deployed restart. Use one frozen build and the approved production inputs. [Regression results](REGRESSION_RESULTS.md)
 5. **F10-010 · Deployment lifecycle.** The browser smoke and an isolated backup and restore of copied test state passed. Complete three starts through the supported launcher and verify an upgrade and rollback with deployed services and replayable approved jobs. [Deployment and rollback](DEPLOYMENT_AND_ROLLBACK.md)
 
-No P0 defect was observed in these tests.
+The exercised checks have no observed unresolved P0 defect.
 
 **P2 observation · Timing-sensitive queue regression.** The first candidate run measured a 163 ms event-loop stall versus a 150 ms test limit. The targeted test and the full suite passed on the same candidate in a repeat with the separate vision and browser workloads stopped. Preserve both results in the release evidence. [Regression results](REGRESSION_RESULTS.md)

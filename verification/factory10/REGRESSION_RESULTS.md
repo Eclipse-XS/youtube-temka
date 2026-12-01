@@ -1,5 +1,20 @@
 # Factory 10 regression verification
 
+## Continuation after `3a52433`
+
+- The delivery and recovery suite passed 24 tests, including corrupted packages and a retry queued during local verification. An isolated Chrome session completed a job locally after an injected Drive error, preserved the editable source and played the exact original MP4. The SHA-256 stayed unchanged. No browser exceptions occurred. Local evidence `scratch/f10-local-final-smoke/results.json`.
+- The closing-scenes regression reached the 12-second target with two intact six-second scenes from different recordings. An independent Neverball probe had only two admissible seven-second scenes for its 12-second target. It correctly disclosed the shortfall. Those inputs cannot meet the target within 5% using both complete scenes.
+- The local reliability pilot on frozen application `3a52433` ran all ten declared jobs to `READY`. It verified 12 decoded outputs, exact Story overlap and coverage, two two-source Longs at 20.021 seconds each, and an edited export after an injected preview cancellation and retry. The second process reopened five prior jobs and checked that their file hashes matched. The pilot used local Neverball captures and disabled vision. Local evidence `scratch/f10-dec01-pilot-approved-plan/evidence/results.json`.
+- The pilot repeated on the tracked `4987290` snapshot and passed all ten jobs and all five reopened jobs. It verified 12 exports and two two-source Longs at 20.021 seconds each. The recorded job times sum to 220.599 seconds. Local evidence `scratch/f10-continuation-frozen-pilot/evidence/results.json`.
+- Visual reanalysis and recovery passed 27 focused tests after the missing-source check. The tests used FFmpeg frames and controlled model decisions. The Ollama probe and pilot harness checks passed their offline cases. The model and authenticated delivery still require live verification.
+- The Windows suite reported 257 passes and one missing-source reanalysis failure because it loaded the implementation before the fix. The final `a5c05d8` code passed all three focused reanalysis tests, including the failed case. Vite and both CPU and GPU Compose configuration checks passed.
+
+Reproduce the ten-job development pilot with a new output path and the two authorized Neverball recordings already used for development.
+
+```powershell
+.venv/Scripts/python.exe -m verification.factory10.development_pilot --corpus-root verification/test-output/gameplay-inputs --output scratch/f10-pilot-repeat
+```
+
 ## 2026-12-01 integration verification
 
 - The Windows `factory_tests` suite passed 247 tests in 325.03 seconds during integration. After the final Drive compatibility and retention changes, the delivery, Drive and core suites passed a focused 26-test rerun. The Factory dashboard production build and both CPU and GPU Compose configuration checks passed. The Docker engine was stopped, so the broader Linux regression was not rerun.

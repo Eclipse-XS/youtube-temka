@@ -613,7 +613,7 @@
         "weight": 25,
         "expected": "Ten consecutive representative jobs complete successfully",
         "status": "BLOCKED",
-        "actual": "The declared production pilot requires the accepted GTA corpus, remote footage and private Drive.",
+        "actual": "The ten-job development pilot passed on 3a52433 and 4987290 with local Neverball media. The production pilot requires live semantic inference, remote footage, private Drive and deployed restarts.",
         "input": "See evidence procedure and current availability.",
         "procedure": "Follow the documented reliability verification and compare with the frozen expected result.",
         "evidence": "REGRESSION_RESULTS.md",

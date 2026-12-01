@@ -210,6 +210,10 @@ checkpoints. If Drive delivery fails after validation, keep the worker and its
 scratch available, correct the delivery error and select Retry in Jobs. The job
 reopens the verified local package and reconciles Drive using the same file
 identities. An expired upload lease requires operator review before retry.
+If the verified package is on the controller, Jobs also offers **Завершити локально**.
+It checks the saved files, keeps the editable source, and marks the job ready
+for local use. It stops the remaining Drive delivery and automatic publication
+for that job. Any files already uploaded to Drive stay in place.
 Unleased failed or cancelled scratch without completed output expires after 72
 hours by default. Workspaces that hold validated exports and prior revisions stay
 available for recovery. The health endpoint detects a dead local worker.
@@ -220,6 +224,8 @@ Shorts and Longs use independent server revisions. Change fields in the form for
 an individual job or save the revised style for that channel and mode. If no
 server revision exists, the browser can load its legacy channel style for manual
 migration. Each submitted job keeps the applied style revision and any overrides.
+
+When gameplay selection has incomplete visual review, use **Повторити візуальну перевірку** in Jobs or Editor after the model and source are available. This runs the configured model against the unresolved selections. Review the recovered evidence before making a new edit. The job retains its saved timeline and rendered files during the check.
 
 Publisher reads Drive in 8 MiB ranges directly into YouTube resumable uploads.
 It stores sessions, reconciles final acknowledgments, enforces daily limits and

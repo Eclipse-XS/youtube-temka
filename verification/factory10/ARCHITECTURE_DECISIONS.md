@@ -39,3 +39,23 @@
 **Trade-off.** The preset contains fields already supported by rendering. Channel authorization and publication preferences keep their existing configuration and approval flows.
 
 **Verification.** `test_brand_kits.py` covers cross-session reads, no stale overwrite, independent output modes, pinned revisions and per-job overrides.
+
+## Finish locally from a failed Drive delivery
+
+**Problem.** A job with a completed, downloadable export could remain blocked when the operator could not restore Drive connectivity.
+
+**Decision.** Expose local completion after the controller verifies every file in the saved package. Recheck the job before committing the transition to keep it safe if someone queued a retry. Keep the existing media and editable source and turn off automatic publication for this job.
+
+**Trade-off.** The recovery action requires the package to be readable by the controller. A remote worker holding the only copy can still resume its original delivery or transfer the verified workspace before local completion.
+
+**Verification.** The delivery regression renders a local MP4 before an injected provider failure. It checks local recovery, corruption and concurrent retry. A clean Chrome run clicked the action and played the same MP4 with an unchanged checksum.
+
+## Retry gameplay evidence independently of the export
+
+**Problem.** A failed vision request left an operator with an intact video and no targeted recovery for its unresolved selections.
+
+**Decision.** Lease a visual-only task that keeps the job in its existing editorial or ready state. Run a fresh bounded review for unresolved selected intervals. Store evidence against the exact interval and block draft timeline writes until the check finishes or is cancelled. Existing exports and approved timelines retain their original decisions.
+
+**Trade-off.** The check requires retrievable source frames. It can confirm context for the existing selection, while changing selection or rerendering remains an explicit editorial operation.
+
+**Verification.** The regression uses actual FFmpeg frames and controlled model responses. It covers cancellation, lease loss, incomplete review and protection of the prior output and approval.
