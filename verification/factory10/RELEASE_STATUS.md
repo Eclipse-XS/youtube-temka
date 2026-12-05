@@ -2,6 +2,26 @@
 
 **FACTORY_10_RELEASE_CANDIDATE_BLOCKED**
 
+## Canonical Factory 10 completion & 4 GiB target verification (December 5, 2026)
+
+- **Canonical Git integration:** Fast-forwarded `codex/factory-10-rtx3050` from `f2b72ee` through collaborator PR #4 head `fdd33ab6ef76efac8fa9d6b158e32faae02001f8`, reconciled legitimate local OAuth & media-diagnostics commits (`aa621a5`, `b4fe6a8`, `8960f93`), and preserved a recoverable pre-integration checkpoint at `backup/pre-factory10-canonical-20261205`.
+- **Completed engineering & product architecture:**
+  - Task-level per-clip failure isolation, targeted single-clip retry (`POST /api/jobs/{jid}/clips/{index}/retry`), non-regressing counters, aggregate batch stage progress (`Progress.begin_batch`/`update_batch`/`finish_batch`), structured diagnostics (`GET /api/jobs/{jid}/diagnostics`), and transient retryable clip auto-requeue (`factory/pipeline.py`, `factory/progress.py`, `factory/store.py`, `factory/diagnostics.py`).
+  - Nine versioned server-side Content Profiles (`/api/content-profiles`) and evidence-driven Automatic Edit Director (`factory/content_profiles.py`, `factory/edit_director.py`).
+  - Cost-based retrieval planner (`factory/retrieval_planner.py`), 120-scene Longs planning with five source-balance modes (`factory/compilation.py`), pure FFmpeg+numpy action-aware framing (`factory/framing.py`), multimodal `audio_reaction` signal discovery (`factory/signals.py`), Brand Kit logo overlay rendering (`factory/brand_kits.py`, `factory/media.py`), and Drive-independent local-artifact YouTube publishing + `/api/publisher/readiness` (`factory/publisher.py`).
+  - Upgraded Dashboard UX across Create, Composition/Brand Kit, Jobs (search/filter/sort/pagination), StageProgress (per-clip retry + sanitized diagnostics export), Editor (proportional timeline strip, Undo/Redo, balance display, Edit Director rationale), and Publisher (local validated MP4s + readiness check + pagination).
+- **Verified regression & live 4 GiB deployment:**
+  - Full `factory_tests/` suite: **282/282 passed, 0 failed**; Vite production builds, CPU/GPU Compose configs, and `scripts/check-secrets.py` all passed.
+  - Online SQLite backup + isolated restore verified (`sha256: 86c2b9a8...`, 38 historical jobs, 2 channels intact). Upgraded `youtube-temka-controller-1` and `youtube-temka-web-1` live with rollback tags (`rollback-20261205`), verified restart recovery and live Chromium smoke (`http://127.0.0.1:5175/factory.html`: `200 OK`, 0 console/asset errors, responsive desktop & mobile).
+  - Physical 4 GiB RTX 3050 Cycle 1 vision probe succeeded (`28.172 s` cold / `14.251 s` warm, 26/29 GPU layers, `CLIP using CUDA0 backend`, `1.74 GiB` VRAM).
+- **Remaining mandatory blockers keeping status `FACTORY_10_RELEASE_CANDIDATE_BLOCKED`:**
+  1. `F10-006`: Empty held-out GTA corpus (`ACCEPTANCE_CORPUS.json`) and independent human editorial reviews (10 Shorts + two 8–15-minute Longs).
+  2. `F10-007`: Stock Ollama `0.40.16` Cycle 2 post-unload cold reload regressed to CPU projector (`90.11 s` timeout); building `factory10-ollama:0.40.16-refresh15` and running Workload S/L/E require excluding Docker from host Avast TLS interception + held-out corpus.
+  3. `F10-008`: Live Google Drive & YouTube verification blocked by host Avast Web/Mail Shield TLS interception (`Verify return code: 21`) and expired OAuth tokens.
+  4. `F10-009`: Full 10-job production pilot with live vision, remote retrieval, and private Drive on held-out inputs.
+  5. `F10-010`: Three clean `start-factory.ps1 -Rebuild` launches once host Avast TLS interception is excluded for container `pip install`.
+- **Scorecards:** Product Maturity Scorecard advanced honestly from `2/100` to **`51/100`** (Domains A, B, C, D, I at 100%); Frozen 61-check Release Scorecard remains blocked on external/editorial/hardware gates. [Maturity scorecard](PRODUCT_MATURITY_SCORECARD.md) · [Frozen release scorecard](RELEASE_SCORECARD.md)
+
 ## Continuation after `3a52433`
 
 - Jobs can finish a verified local package after a Drive failure, and Jobs and Editor can retry gameplay evidence without replacing the approved export. The isolated Chrome test played the same MP4 after local completion. [Regression results](REGRESSION_RESULTS.md)

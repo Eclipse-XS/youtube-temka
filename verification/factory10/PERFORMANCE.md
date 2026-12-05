@@ -1,5 +1,17 @@
 # Factory 10 performance observations
 
+## Physical 4 GiB RTX 3050 vision probe & retrieval/Longs measurements (December 5, 2026)
+
+### Physical 4 GiB RTX 3050 live Qwen3-VL probe (Docker Ollama `0.40.16`)
+Tested directly on the primary Windows 11 / WSL2 / Docker Desktop host with **NVIDIA GeForce RTX 3050 Laptop GPU (4,096 MiB VRAM, driver 610.88)** using `qwen3-vl:2b-instruct` (digest prefix `afc393e3572c`, `context_length=4096`):
+- **Cycle 1 Cold (`reaction-controlled.mp4`, 3 frames):** `28.172 s` wall (`first_s=23.401`, `load_s=17.165`, `prompt_eval_s=4.93`, `eval_s=4.819`, 3,232 prompt / 142 eval tokens), **26/29 GPU layers**, **`clip_ctx: CLIP using CUDA0 backend`**, `size_vram = 1,863,361,494 bytes` (~1.74 GiB), schema-valid `VisualReview`.
+- **Cycle 1 Warm distinct input (`russian-real.mp4`, 3 distinct frames):** `14.251 s` wall (`first_s=6.744`, `load_s=0.034`, `prompt_eval_s=3.726`, `eval_s=7.45`), identical GPU placement, frame-grounded response.
+- **Cycle 2 Post-unload cold reload (stock Ollama `0.40.16`):** Replicated upstream 3-second GPU refresh watchdog bug (`19/29` GPU layers, `762.22 MiB` CUDA buffer, **`clip_ctx: CLIP using CPU backend`**, `90.11 s` timeout). Confirms `factory10-ollama:0.40.16-refresh15` is required for multi-cycle cold-reload stability (`F10-007`).
+
+### Cost-based retrieval & Longs 15-minute multi-source planning
+- **Story coalesced-block retrieval (`factory/retrieval_planner.py`):** Coalesces 30 sequential 60-second Story parts over a 1,800 s remote source into `<= 6` bounded transfer blocks (`>= 80%` transfer-session reduction vs 30 independent range downloads), while preserving sparse Shorts as independent ranges (`test_profiles_director_retrieval.py`).
+- **5-source 15-minute (900 s) Balanced Longs (`factory/compilation.py`):** Lifts prior 20-scene ceiling to 120 scenes; achieves 900 s target within `±5%` and keeps all 5 sources within `±20%` target duration share even when source 1 carries higher raw scores (`test_factory10_completion.py`).
+
 ## Stable-candidate development run
 
 The isolated runner processed the authorized Neverball development inputs with CPU libx264. A 20-second source scan and one 1080×1920 Short took 20.613 seconds. A 40-second two-source scan and 20-second 720p export took 23.418 seconds. One edit workflow, including the initial render, edited proxy and final rerender, took 40.241 seconds. These are individual observations on a shared 6 GiB host with vision disabled for this run. `verification/test-output/f10-release-runner-20261125-010350/results.json` contains the per-stage timings and cache activity.

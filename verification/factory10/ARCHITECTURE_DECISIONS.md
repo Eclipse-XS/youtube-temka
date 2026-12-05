@@ -59,3 +59,20 @@
 **Trade-off.** The check requires retrievable source frames. It can confirm context for the existing selection, while changing selection or rerendering remains an explicit editorial operation.
 
 **Verification.** The regression uses actual FFmpeg frames and controlled model responses. It covers cancellation, lease loss, incomplete review and protection of the prior output and approval.
+
+## Canonical Factory 10 architectural completion (December 5, 2026)
+
+### Task-level clip isolation, non-regressing counters, and aggregate batch progress
+**Problem.** A single clip download/render failure aborted multi-clip Shorts/Story batches and threw away completed clips (Incident C), retries could reset `clips_completed` (Incident D), and per-clip stage callbacks overwrote aggregate stage rows to `completed` even when sibling clips failed (Incident E).
+**Decision.** Isolate per-clip errors in `factory/pipeline.py` (while still escalating systemic failures like `STORAGE_FULL`/`AUTH_EXPIRED`/`GPU_EXHAUSTED` and auto-requeuing transient retryable errors when retry budget remains). Persist `clip_tasks`, `failed_clips`, and `partial_completion` cleanly; expose `POST /api/jobs/{jid}/clips/{index}/retry` for targeted single-clip retry; guard `clips_completed`/`validated_outputs` against regression in `factory/store.py`; and separate per-clip `job_operations` (`project=False`) from aggregate batch stage tracking (`Progress.begin_batch`/`update_batch`/`finish_batch`) in `factory/progress.py`.
+**Verification.** `factory_tests/test_task_isolation_progress.py` and `factory_tests/test_workflows.py` (13/13 passed).
+
+### Server-side versioned Content Profiles and evidence-driven Automatic Edit Director
+**Problem.** Editorial parameters were ad hoc per request and automatic editing lacked structured restraint, anti-spam pacing, or explainable per-scene decisions.
+**Decision.** Add nine server-side versioned Content Profiles in `factory/content_profiles.py` (`gaming_comedy`, `general_gameplay`, `competitive_gaming`, `podcast_interview`, `stream_highlights`, `irl_reaction`, `educational`, `general_visual`, `custom`) backed by SQLite append-only revisions and `/api/content-profiles`. Add `factory/edit_director.py` with `clean`/`focused`/`expressive`/`manual` intensities, dynamic zoom/replay/freeze-frame/slow-motion/SFX selection gated by verified evidence and audio headroom, cross-scene anti-spam history, preservation of explicit operator removals, and structured `edit_decisions` rationale.
+**Verification.** `factory_tests/test_profiles_director_retrieval.py` (5/5 passed) and live `/api/content-profiles`.
+
+### Cost-based retrieval planner, Longs source-balance modes, action-aware framing, and Drive-independent local publishing
+**Problem.** Sequential Story parts triggered redundant remote downloads, Longs capped compilations at 20 scenes and allowed a single high-scoring source to dominate, gameplay framing lacked motion-saliency tracking without OpenCV, and YouTube publishing was coupled to Google Drive delivery.
+**Decision.** Add `factory/retrieval_planner.py` to choose between `local_direct`, `independent_ranges`, `coalesced_blocks` (merging 30 sequential Story parts into bounded blocks with >=80% transfer-session savings), and `full_bounded_acquisition`. Lift Longs scene limits to 120 with five explicit source-balance modes (`balanced`, `proportional`, `quality_first`, `weighted`, `chronological`) and `build_balance_report` (±20% balanced tolerance). Add pure FFmpeg+numpy `action_trajectory()` in `factory/framing.py`, multimodal `audio_reaction` candidate discovery in `factory/signals.py`, Brand Kit logo overlay controls in `factory/brand_kits.py`/`factory/media.py`, and SHA-256-verified local-artifact streaming in `factory/publisher.py` plus `/api/publisher/readiness`.
+**Verification.** `factory_tests/test_factory10_completion.py` (5/5 passed), `factory_tests/test_profiles_director_retrieval.py` (5/5 passed), and full `factory_tests/` suite (282/282 passed).

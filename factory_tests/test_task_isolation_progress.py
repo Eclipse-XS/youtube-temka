@@ -20,8 +20,7 @@ def _make_sample_video(path, duration=18):
     media.run([
         media.ffmpeg(), '-y', '-hide_banner', '-loglevel', 'error',
         '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=12',
-        '-f', 'lavfi', '-i', 'sine=f=440:r=48000',
-        '-t', str(duration), '-c:v', 'libx264', '-c:a', 'aac', '-threads', '2', str(path),
+        '-t', str(duration), '-c:v', 'libx264', '-threads', '2', str(path),
     ])
 
 
@@ -58,12 +57,12 @@ def test_single_clip_failure_preserves_other_clips_and_recovers_via_targeted_ret
         download_calls.append((path.name, round(start, 2), round(end, 2)))
         if injected_failure['active'] and 'selected-2' in path.name:
             raise MediaProcessError({
-                'category': 'HTTP_503',
+                'category': 'FORMAT_OR_CODEC',
                 'exit_code': 1,
                 'ffmpeg_exit_code': 1,
                 'interval': [start, end],
-                'retryable': True,
-                'action': 'Retry only this interval.',
+                'retryable': False,
+                'action': 'Inspect codec/interval and retry only this clip.',
             })
         return real_download(src, path, start, end, resolution, audio=audio, tick=tick)
 

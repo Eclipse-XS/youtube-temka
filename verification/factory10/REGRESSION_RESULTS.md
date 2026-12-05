@@ -1,5 +1,21 @@
 # Factory 10 regression verification
 
+## Canonical Factory 10 integration & completion verification (December 5, 2026)
+
+- **Full Windows Factory regression suite (`factory_tests/`):** After integrating `fdd33ab`, reconciling local OAuth & media-diagnostics fixes, completing all Factory 10 architectural milestones, and fixing transient retryable clip auto-requeue in `factory/pipeline.py`, the suite achieved **282/282 passed, 0 failed**:
+  - Initial full run: 281 passed, 1 failed (`test_render_recovers_after_transient_failure_without_rerendering_first_clip` because retryable isolated clip failures paused in `BLOCKED` instead of auto-requeuing `QUEUED`).
+  - Targeted rerun after fix (`factory_tests/test_workflows.py` + `factory_tests/test_task_isolation_progress.py`): **13/13 passed** in `101.86 s`, verifying both transient retryable auto-requeue (`QUEUED` -> `READY` without re-rendering clip 1) and non-retryable isolated clip failure (`BLOCKED` + `partial_completion=True` + preserved sibling clips + targeted `retry_clip` recovery).
+  - New milestone suites all green: `test_media_diagnostics.py` (6/6), `test_profiles_director_retrieval.py` (5/5), `test_task_isolation_progress.py` (2/2), `test_factory10_completion.py` (5/5).
+- **Frontend & Compose validation:**
+  - `npm run build` (`dashboard/`): exit `0`.
+  - `npx vite build --config vite.factory.config.js`: exit `0` (`5.12 s`, built `factory-u6_OSUbI.js` + `factory-DNTM8obS.css`).
+  - `docker compose config --quiet` (CPU) and `docker compose -f docker-compose.yml -f compose.gpu.yml config --quiet` (GPU): both exit `0`.
+  - `scripts/check-secrets.py`: exit `0` (0 findings).
+- **Live deployed 4 GiB stack & Chromium smoke (`http://127.0.0.1:5175/factory.html`):**
+  - Deployed upgraded `youtube-temka-controller-1` and `youtube-temka-web-1` preserving all 38 historical jobs and both channels (`TheViceScope`, `Leonida Mayhem`).
+  - `/health` (`ok`, `worker_alive=true`), `/api/content-profiles` (9 profiles), `/api/jobs` filtering/pagination, `/api/jobs/{id}/diagnostics` (`diagnostics_ok=true`), and `docker compose restart controller web` recovery all verified.
+  - Real browser check on `http://127.0.0.1:5175/factory.html`: `200 OK`, `0` uncaught console errors, `0` failed asset requests, fail-closed `401` on unauthenticated API calls, clean responsive layout at desktop (`1280x800`) and mobile (`390x844`).
+
 ## Continuation after `3a52433`
 
 - The delivery and recovery suite passed 24 tests, including corrupted packages and a retry queued during local verification. An isolated Chrome session completed a job locally after an injected Drive error, preserved the editable source and played the exact original MP4. The SHA-256 stayed unchanged. No browser exceptions occurred. Local evidence `scratch/f10-local-final-smoke/results.json`.

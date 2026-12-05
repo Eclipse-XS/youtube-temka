@@ -864,10 +864,15 @@
     "candidate_remote_check_runs": 0
   },
   "integration_checkpoint": {
-    "implementation_commit": "ab33d34e7ac75c8437b07aad584123c00a5c2d64",
-    "evidence": "REGRESSION_RESULTS.md",
-    "deployment_evidence": "DEPLOYMENT_AND_ROLLBACK.md",
-    "status": "FACTORY_10_RELEASE_CANDIDATE_BLOCKED"
+    "date": "2026-12-05",
+    "branch": "codex/factory-10-rtx3050",
+    "collaborator_base": "fdd33ab6ef76efac8fa9d6b158e32faae02001f8",
+    "product_maturity_verified_score": 51,
+    "factory_tests_passed": 282,
+    "factory_tests_failed": 0,
+    "physical_4gib_cycle1_vision": "PASS (28.172s cold, 14.251s warm, 26/29 GPU layers, CLIP CUDA0, 1.74 GiB VRAM)",
+    "physical_4gib_cycle2_cold_reload": "BLOCKED (stock Ollama 0.40.16 fell back to CPU projector, 90.11s timeout; F10-007)",
+    "host_tls_blocker": "Avast Web/Mail Shield SSL scanning (Verify return code 21) blocks container pip install and Google OAuth HTTPS (F10-008, F10-010)"
   },
   "regression": {
     "implementation_commit": "ac32ab0f2780e83d5b60e19a83cd7474eb28d122",

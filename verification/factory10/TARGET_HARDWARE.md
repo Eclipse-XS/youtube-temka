@@ -1,8 +1,17 @@
 # Factory 10 target hardware
 
-The Windows 11 host reported NVIDIA GeForce RTX 3050 6GB Laptop GPU, 6,144 MiB and driver 582.05. The operating system reported 16,312,205,312 bytes of RAM. WSL 2 was present and Docker Desktop's Linux engine reported version 29.8.0. This host is suitable for development evidence. Physical acceptance remains blocked pending the specified Ryzen 5 6600H, 16 GiB host and RTX 3050 Laptop GPU with 4,096 MiB.
+## Primary 4 GiB target verification (December 5, 2026)
 
-The local probe reached model execution but timed out. Only requested GPU layers and host-wide resource samples were available. Actual model placement and real workload throughput remain open. [Development model measurements](PERFORMANCE.md)
+Verified on the primary production target host: Windows 11, WSL2, Docker Desktop, **NVIDIA GeForce RTX 3050 Laptop GPU (4,096 MiB VRAM, driver 610.88)**, 16 GiB RAM.
+
+- **Docker Ollama `0.40.16` with `qwen3-vl:2b-instruct` (digest prefix `afc393e3572c`):**
+  - **Cycle 1 Cold (`reaction-controlled.mp4`, 3 frames, 4,096 context):** `28.172 s` wall (`first_s=23.401`, `load_s=17.165`, `prompt_eval_s=4.93`, `eval_s=4.819`, 3,232 prompt / 142 eval tokens), **26/29 GPU layers**, **`clip_ctx: CLIP using CUDA0 backend`**, `size_vram = 1,863,361,494 bytes` (~1.74 GiB), schema-valid `VisualReview`.
+  - **Cycle 1 Warm distinct input (`russian-real.mp4`, 3 distinct frames):** `14.251 s` wall (`first_s=6.744`, `load_s=0.034`, `prompt_eval_s=3.726`, `eval_s=7.45`), identical resident GPU placement, accurate frame-grounded output.
+  - **Cycle 2 Post-unload cold reload (stock Ollama `0.40.16`):** Reproduced upstream Ollama 3-second GPU refresh watchdog regression on WSL2/4 GiB: fell back to **19/29 GPU layers**, `CUDA0 model buffer = 762.22 MiB`, **`clip_ctx: CLIP using CPU backend`**, and timed out at `90.11 s`. Multi-cycle cold reload stability requires building and deploying `factory10-ollama:0.40.16-refresh15` once host Avast TLS interception is excluded for Docker builds (`F10-007`).
+
+## Earlier 6 GiB collaborator development host
+
+The collaborator Windows 11 host reported NVIDIA GeForce RTX 3050 6GB Laptop GPU, 6,144 MiB and driver 582.05. The operating system reported 16,312,205,312 bytes of RAM. WSL 2 was present and Docker Desktop's Linux engine reported version 29.8.0. This host is suitable for development evidence only. [Performance measurements](PERFORMANCE.md)
 
 ## Run on the 4 GiB machine
 

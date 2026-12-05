@@ -944,14 +944,16 @@ def process(claim,assets=None,*,remote=False):
                 f"{len(failed_clips)} clip(s) failed ({failed_nums}). "
                 f"Retry individual failed clips or retry the job without repeating completed clips."
             )
+            all_retryable = all(f.get('retryable') for f in failed_clips)
+            auto_retry = all_retryable and not job['result'].get('retry_clip_indices') and int(job['result'].get('retries', 0)) < 3
             failure_payload = {
-                'code': 'PARTIAL_CLIP_FAILURE' if outputs else failed_clips[0]['error_code'],
+                'code': failed_clips[0]['error_code'] if (auto_retry or not outputs) else 'PARTIAL_CLIP_FAILURE',
                 'stage': 'rendering',
                 'message': summary_msg[:500],
-                'retryable': any(f.get('retryable') for f in failed_clips),
+                'retryable': all_retryable if auto_retry else any(f.get('retryable') for f in failed_clips),
                 'failed_clips': failed_clips,
             }
-            update('BLOCKED', error=summary_msg[:500], result={
+            update('QUEUED' if auto_retry else 'BLOCKED', error=summary_msg[:500], result={
                 'outputs': outputs,
                 'clip_tasks': clip_tasks,
                 'failed_clips': failed_clips,

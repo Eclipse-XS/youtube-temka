@@ -4,8 +4,6 @@ FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf22
 # installed EJS solver runs with restricted runtime permissions.
 COPY --from=denoland/deno:bin@sha256:b507583d3c68ba69f3ed2ce5969ae5b8b70f43421c781279c7aea06435263543 /deno /usr/local/bin/deno
 WORKDIR /app
-ARG FACTORY_BUILD_COMMIT
-ENV FACTORY_BUILD_COMMIT=${FACTORY_BUILD_COMMIT}
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-noto-core ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY requirements-factory.lock ./
 RUN --mount=type=cache,target=/root/.cache/pip pip install --timeout 300 --retries 8 -r requirements-factory.lock
@@ -16,6 +14,8 @@ RUN if [ "$WITH_TTS" = "1" ]; then pip install --no-cache-dir -r requirements-tt
 ARG GPU=0
 RUN --mount=type=cache,target=/root/.cache/pip --mount=type=cache,target=/root/.cache/factory-wheels --mount=type=bind,source=deploy/wheels,target=/seed if [ "$GPU" = "1" ]; then python /opt/gpu-build/download-wheels.py /root/.cache/factory-wheels && pip install --no-index --find-links=/root/.cache/factory-wheels --require-hashes --only-binary=:all: -r requirements-factory-gpu.lock; fi
 ENV LD_LIBRARY_PATH=/usr/local/lib/python3.12/site-packages/nvidia/cublas/lib:/usr/local/lib/python3.12/site-packages/nvidia/cudnn/lib:/usr/local/lib/python3.12/site-packages/nvidia/cuda_nvrtc/lib
+ARG FACTORY_BUILD_COMMIT
+ENV FACTORY_BUILD_COMMIT=${FACTORY_BUILD_COMMIT}
 # Explicit allowlist: commercial cloud/ and OAuth files never enter this image.
 COPY factory ./factory
 COPY docs/licenses ./docs/licenses
