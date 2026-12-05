@@ -96,7 +96,8 @@ function OperationHistory({ job, api, terminal }) {
   );
 }
 
-export default function StageProgress({ job, api }) {
+export default function StageProgress({ job, api, post, onRefresh }) {
+  const [diagStatus, setDiagStatus] = useState("");
   const entries = Object.fromEntries((job.stages || []).map((s) => [s.key, s]));
   const terminal = ["READY", "FAILED", "BLOCKED", "CANCELLED"].includes(
     job.state,
@@ -108,6 +109,39 @@ export default function StageProgress({ job, api }) {
         60,
     ),
   );
+  const planned = job.result.planned_outputs ?? job.result.clips_total ?? job.result.outputs?.length ?? 0;
+  const validated = job.result.validated_outputs ?? job.result.outputs?.length ?? 0;
+  const failedCount = job.result.failed_outputs ?? (job.result.failed_clips?.length || 0);
+  const remaining = job.result.remaining_outputs ?? Math.max(0, planned - validated - failedCount);
+  const clipTasks = Object.values(job.result.clip_tasks || {}).sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+  const failedClipTasks = clipTasks.filter((t) => t.status === "failed");
+
+  const downloadDiagnostics = async () => {
+    try {
+      const report = await api(`/jobs/${job.id}/diagnostics`);
+      const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `factory-diagnostics-${job.id.slice(0, 12)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setDiagStatus("Санітизований звіт збережено.");
+    } catch (e) {
+      setDiagStatus(e.message);
+    }
+  };
+
+  const copyDiagnostics = async () => {
+    try {
+      const report = await api(`/jobs/${job.id}/diagnostics`);
+      await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
+      setDiagStatus("Діагностику скопійовано в буфер.");
+    } catch (e) {
+      setDiagStatus(e.message);
+    }
+  };
+
   if (!job.stages?.length && terminal)
     return (
       <small className="stage-panel">
@@ -120,9 +154,39 @@ export default function StageProgress({ job, api }) {
       open={!["READY", "CANCELLED"].includes(job.state)}
     >
       <summary>
-        Етапи · {elapsed} хв · {job.result.outputs?.length || 0} готових кліпів
-        · {job.worker || "черга"}
+        Етапи · {elapsed} хв · {validated}/{planned || validated} готових
+        {failedCount > 0 ? ` · ${failedCount} помилок` : ""}
+        {remaining > 0 && !terminal ? ` · ${remaining} залишилось` : ""}
+        {" · "}{job.worker || "черга"}
       </summary>
+      {job.result.retrieval_plan && (
+        <small>
+          Стратегія завантаження: {job.result.retrieval_plan.strategy} · {job.result.retrieval_plan.reason}
+        </small>
+      )}
+      {failedClipTasks.length > 0 && (
+        <div className="warning">
+          <b>Ізольовані помилки кліпів ({failedClipTasks.length}) · інші {validated} кліпів збережені:</b>
+          <ul>
+            {failedClipTasks.map((task) => (
+              <li key={task.index}>
+                Кліп #{task.clip} ({task.interval?.[0]}–{task.interval?.[1]} с) · <code>{task.error_code}</code> · {task.message}
+                {post && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await post(`/jobs/${job.id}/clips/${task.index}/retry`);
+                      if (onRefresh) await onRefresh();
+                    }}
+                  >
+                    Повторити лише кліп #{task.clip}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <ol>
         {stages.map(([key, label]) => {
           const s = entries[key];
@@ -157,6 +221,11 @@ export default function StageProgress({ job, api }) {
           );
         })}
       </ol>
+      <div className="actions">
+        <button type="button" onClick={downloadDiagnostics}>Експорт діагностики (JSON)</button>
+        <button type="button" onClick={copyDiagnostics}>Скопіювати діагностику</button>
+        {diagStatus && <small role="status">{diagStatus}</small>}
+      </div>
       <OperationHistory job={job} api={api} terminal={terminal} />
       {job.result.failure && <p>
         <code>{job.result.failure.code}</code> · {job.result.failure.stage}

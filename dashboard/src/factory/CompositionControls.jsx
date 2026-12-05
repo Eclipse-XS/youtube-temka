@@ -1,15 +1,35 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {brandKitPath,loadLegacyChannelStyle,saveBrandKit} from './channelStyle.js';
 
-const layouts={auto:['Auto','Автоматичний вибір макета'],smart:['Fill Screen','Основне відео заповнює кадр'],crop:['Center Crop','Центральна частина кадру'],blur:['Blurred Sides','Основне відео на розмитому фоні'],gameplay:['Split Screen','Основне відео зверху, додаткове знизу']};
+const layouts={
+  auto:['Auto','Автоматичний вибір кадрування'],
+  action_crop:['Action-Aware Crop','Стеження за основною дією в кадрі'],
+  face_crop:['Face-Aware Crop','Стеження за обличчям / спікером'],
+  center_crop:['Center Crop','Центральна частина кадру'],
+  blur_background:['Blurred Sides','Повний кадр на розмитому фоні'],
+  full_frame:['Full Frame','Повний кадр без обрізання'],
+  split_screen:['Split Screen','Основне відео зверху, фонове знизу'],
+};
+const legacyToStrategy = { auto: 'auto', smart: 'face_crop', crop: 'center_crop', blur: 'blur_background', gameplay: 'split_screen' };
+const strategyToLegacy = { auto: 'auto', action_crop: 'smart', face_crop: 'smart', center_crop: 'crop', blur_background: 'blur', full_frame: 'blur', original: 'blur', split_screen: 'gameplay' };
 const textModes={none:'No Text',subtitles:'Subtitles',static_hook:'Static Hook',hook_subtitles:'Hook + Subtitles',custom:'Custom Text'};
 const captionStyles={pop:'Pop',karaoke:'Karaoke',clean:'Clean',gameplay_minimal:'Gameplay Minimal',
   gaming_comic:'Gaming Comic',bold_karaoke:'Bold Karaoke',one_word:'Одне слово',two_to_three_words:'До трьох слів',
   boxed_reaction:'Boxed Reaction',clean_longs:'Clean Longs',action_labels:'Мітки дій',captions_off:'Вимкнені'};
 
 export function LayoutPreview({form,thumbnail,video}) {
-  const wide=form.mode==='longs',split=!wide&&form.preset==='gameplay',blur=!wide&&form.preset==='blur';
+  const strategy = form.framing_strategy || legacyToStrategy[form.preset] || 'auto';
+  const wide=form.mode==='longs',split=!wide&&(strategy==='split_screen'||form.preset==='gameplay'),blur=!wide&&(strategy==='blur_background'||strategy==='full_frame'||form.preset==='blur');
   const hookTop={top:12,center:45,bottom:65}[form.hook_position || 'top'];
+  const logoPos = form.logo_position || 'top_right';
+  const logoStyle = {
+    opacity: form.logo_opacity ?? 1,
+    width: `${Math.round((form.logo_size ?? 0.125) * 100)}%`,
+    top: logoPos.startsWith('top') ? '6%' : 'auto',
+    bottom: logoPos.startsWith('bottom') ? '6%' : 'auto',
+    left: logoPos.endsWith('left') ? '6%' : 'auto',
+    right: logoPos.endsWith('right') ? '6%' : 'auto',
+  };
   const frame=thumbnail ? <img src={thumbnail} alt="Кадр джерела"/> : video ? <video src={video} muted playsInline preload="metadata" controls/> : <span>Додайте джерело для перегляду кадру</span>;
   return <figure className="layout-preview"><div className={`layout-frame ${wide?'wide':''} ${blur?'blurred':''} ${split?'split':''}`}>
     <div className="main-frame" style={split?{height:`${(form.split_ratio||.5)*100}%`}:undefined}>{frame}</div>{split&&<div className="secondary-frame" style={{height:`${(1-(form.split_ratio||.5))*100}%`}}>{form.background_mode==='none'?'Додаткове відео вимкнене':form.background?<img src={`/api/library/backgrounds/${form.background}/frame`} alt="Кадр додаткового відео"/>:'Додаткове відео з бібліотеки'}</div>}
@@ -21,8 +41,8 @@ export function LayoutPreview({form,thumbnail,video}) {
       fontFamily:{sans:'sans-serif',serif:'serif',mono:'monospace'}[form.hook_font||'sans'],fontSize:Math.max(9,(form.hook_font_size||48)/6)
     }}>{form.hook||'Заголовок відео'}</strong>}
     {(form.text_mode?['subtitles','hook_subtitles'].includes(form.text_mode):form.captions)&&<span className="preview-subtitles">Приклад субтитрів</span>}
-    {form.logo_asset&&<span className="preview-logo"><img src={`/api/library/logos/${form.logo_asset}`} alt="Лого" style={{width:'100%'}}/></span>}
-  </div><figcaption>Preview only · {layouts[form.preset]?.[1]}. Остаточне кадрування перевіряється після рендера.</figcaption></figure>;
+    {form.logo_asset&&<span className="preview-logo" style={logoStyle}><img src={`/api/library/logos/${form.logo_asset}`} alt="Лого" style={{width:'100%'}}/></span>}
+  </div><figcaption>Approximate layout preview · {layouts[strategy]?.[1] || strategy}. Фактична композиція перевіряється на рендері FFmpeg.</figcaption></figure>;
 }
 
 export default function CompositionControls({form,set,api,backgrounds=[],channels=[],thumbnail,video}) {
@@ -103,7 +123,19 @@ export default function CompositionControls({form,set,api,backgrounds=[],channel
         {Object.entries(captionStyles).map(([key,label])=><option key={key} value={key}>{label}</option>)}
       </select>
     </label>}
-    {form.mode==='shorts'&&<label>Макет<select value={form.preset} onChange={e=>set('preset',e.target.value)}>{Object.entries(layouts).map(([id,[label]])=><option key={id} value={id}>{label}</option>)}</select></label>}
+    {form.mode==='shorts'&&<label>Візуальне кадрування<select value={form.framing_strategy||legacyToStrategy[form.preset]||'auto'} onChange={e=>{set('framing_strategy',e.target.value);set('preset',strategyToLegacy[e.target.value]||'auto');}}>{Object.entries(layouts).map(([id,[label]])=><option key={id} value={id}>{label}</option>)}</select></label>}
+    <label>Логотип Brand Kit<select value={form.logo_asset||''} onChange={e=>set('logo_asset',e.target.value||null)}><option value="">Без логотипа</option>{assets.filter(a=>a.kind==='logos'&&a.availability==='AVAILABLE').map(a=><option key={a.name} value={a.name}>{a.name}</option>)}</select></label>
+    {form.logo_asset&&<>
+      <label>Позиція лого<select value={form.logo_position||'top_right'} onChange={e=>set('logo_position',e.target.value)}>
+        <option value="top_right">Зверху справа</option><option value="top_left">Зверху зліва</option>
+        <option value="bottom_right">Знизу справа</option><option value="bottom_left">Знизу зліва</option>
+      </select></label>
+      <label>Розмір лого<input type="number" min="0.05" max="0.3" step="0.01" value={form.logo_size ?? 0.125} onChange={e=>set('logo_size',+e.target.value)}/></label>
+      <label>Непрозорість лого<input type="number" min="0.1" max="1" step="0.05" value={form.logo_opacity ?? 1} onChange={e=>set('logo_opacity',+e.target.value)}/></label>
+      <label>Анімація лого<select value={form.logo_animation||'none'} onChange={e=>set('logo_animation',e.target.value)}>
+        <option value="none">Без анімації</option><option value="fade">Плавна поява</option>
+      </select></label>
+    </>}
     {form.mode==='shorts'&&<label>Додаткове відео<select value={['none','random'].includes(form.background_mode)?form.background_mode:form.background||'auto'} onChange={e=>{set('background_mode',['none','auto','random'].includes(e.target.value)?e.target.value:'specific');set('background',['none','auto','random'].includes(e.target.value)?null:e.target.value);}}><option value="none">Без додаткового відео</option><option value="auto">Автовибір з бібліотеки</option><option value="random">Випадковий із категорії</option>{backgrounds.map(name=><option key={name}>{name}</option>)}</select></label>}
     {form.mode==='shorts'&&form.background_mode==='random'&&<label>Категорія фону<select value={form.background_category||''} onChange={e=>set('background_category',e.target.value||null)}><option value="">Усі дозволені</option>{[...new Set(assets.filter(a=>a.kind==='backgrounds').map(a=>a.category))].map(c=><option key={c}>{c}</option>)}</select></label>}
   </div>

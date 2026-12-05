@@ -10,6 +10,8 @@ export default function PublisherPanel({
   refreshJobs,
 }) {
   const [data, setData] = useState({ channels: [], publications: [] }),
+    [readiness, setReadiness] = useState([]),
+    [pubPage, setPubPage] = useState(0),
     [channel, setChannel] = useState(""),
     [saving, setSaving] = useState(false),
     [authorizationErrors, setAuthorizationErrors] = useState([]),
@@ -27,7 +29,8 @@ export default function PublisherPanel({
         timezone: "Europe/Kyiv",
       },
     });
-  const refresh = async () => setData(await api("/publisher"));
+  const pubPageSize = 50;
+  const refresh = async (page = pubPage) => setData(await api(`/publisher?limit=${pubPageSize}&offset=${page * pubPageSize}`));
   useEffect(() => {
     let stopped=false,t;
     const poll=async()=>{try{await refresh();}catch{}if(!stopped)t=setTimeout(poll,3000);};
@@ -54,7 +57,11 @@ export default function PublisherPanel({
         },
       });
   };
-  const available = outputs.filter((o) => o.job.result.cloud_verified);
+  const available = outputs.filter(
+    (o) =>
+      o.job.state === "READY" &&
+      (o.job.result.cloud_verified || o.validation?.validated === true),
+  );
   const current = available.find((o) => `${o.job.id}:${o.index}` === selected);
   const change = (key, value) => setPolicy((p) => ({ ...p, [key]: value }));
   const preference = (key, value) =>
@@ -84,17 +91,41 @@ export default function PublisherPanel({
             публікації потрібна окрема авторизація YouTube.
           </p>
         )}
-        <button
-          onClick={() =>
-            act(async () => {
-              const r = await post("/publisher/discover");
-              await refresh();
-              setAuthorizationErrors(r.errors);
-            })
-          }
-        >
-          Перевірити OAuth і знайти канали
-        </button>
+        <div className="actions">
+          <button
+            onClick={() =>
+              act(async () => {
+                const r = await post("/publisher/discover");
+                await refresh();
+                setAuthorizationErrors(r.errors);
+              })
+            }
+          >
+            Перевірити OAuth і знайти канали
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              act(async () => {
+                const r = await api("/publisher/readiness");
+                setReadiness(r.channels || []);
+              })
+            }
+          >
+            Перевірити готовність каналів
+          </button>
+        </div>
+        {readiness.length > 0 && (
+          <ul>
+            {readiness.map((ch) => (
+              <li key={ch.channel_id}>
+                <b>{ch.title}</b> ({ch.alias}) · <code>{ch.status}</code>
+                {ch.public_allowed ? " · Public дозволено" : " · Лише Private/Unlisted"}
+                {ch.reason ? ` · ${ch.reason}` : ""}
+              </li>
+            ))}
+          </ul>
+        )}
         {authorizationErrors.map(({alias, error}) => (
           <p className="warning" key={alias}>
             {data.channels.find((entry) => entry.alias === alias)?.title || alias} · {error}
@@ -266,7 +297,7 @@ export default function PublisherPanel({
                 key={`${o.job.id}:${o.index}`}
                 value={`${o.job.id}:${o.index}`}
               >
-                {o.title} · {o.approved ? "схвалено" : "потрібен перегляд"}
+                {o.title} · {o.job.result.cloud_verified ? "Drive" : "Локальний MP4"} · {o.approved ? "схвалено" : "потрібен перегляд"}
               </option>
             ))}
           </select>
@@ -368,7 +399,11 @@ export default function PublisherPanel({
             ))}
         </ol>
       </section>
-      <h2>Черга та історія</h2>
+      <h2>Черга та історія (сторінка {pubPage + 1})</h2>
+      <div className="actions">
+        <button type="button" disabled={pubPage === 0} onClick={() => { const p = pubPage - 1; setPubPage(p); refresh(p); }}>Новіші</button>
+        <button type="button" disabled={data.publications.length < pubPageSize} onClick={() => { const p = pubPage + 1; setPubPage(p); refresh(p); }}>Старіші</button>
+      </div>
       {data.publications.map((p) => (
         <section key={p.id}>
           <b>{p.metadata.snippet.title}</b>

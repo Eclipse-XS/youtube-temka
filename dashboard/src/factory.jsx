@@ -137,6 +137,12 @@ function App() {
   const [outputIndex,setOutputIndex]=useState(0);
   const [libraryQuery, setLibraryQuery] = useState("");
   const [libraryMode, setLibraryMode] = useState("all");
+  const [jobSearch, setJobSearch] = useState("");
+  const [jobStateFilter, setJobStateFilter] = useState("all");
+  const [jobWorkflowFilter, setJobWorkflowFilter] = useState("all");
+  const [jobSort, setJobSort] = useState("created_desc");
+  const [jobPage, setJobPage] = useState(0);
+  const jobsPerPage = 15;
   const act = async (fn) => {
     setError("");
     setNotice("");
@@ -293,7 +299,7 @@ function App() {
           )
         )}
       </div>
-      <StageProgress job={j} api={api} />
+      <StageProgress job={j} api={api} post={post} onRefresh={refresh} />
     </article>
   );
   if (!auth)
@@ -432,12 +438,73 @@ function App() {
             }}
           />
         )}
-        {page === "Jobs" && (
-          <>
-            {jobs.map(jobRow)}
-            {jobs.length === 0 && <p className="muted">Черга порожня.</p>}
-          </>
-        )}
+        {page === "Jobs" && (() => {
+          const term = jobSearch.trim().toLowerCase();
+          const filtered = jobs.filter((j) => {
+            if (jobStateFilter === "active" && ["READY", "FAILED", "BLOCKED", "CANCELLED"].includes(j.state)) return false;
+            if (!["all", "active"].includes(jobStateFilter) && j.state !== jobStateFilter) return false;
+            const wf = j.request.workflow || j.request.mode;
+            if (jobWorkflowFilter !== "all" && wf !== jobWorkflowFilter) return false;
+            if (term) {
+              const hay = `${j.id} ${j.request.source || ""} ${j.result.source?.title || ""}`.toLowerCase();
+              if (!hay.includes(term)) return false;
+            }
+            return true;
+          }).sort((a, b) => {
+            if (jobSort === "created_asc") return (a.created || 0) - (b.created || 0);
+            if (jobSort === "updated_desc") return (b.seen || b.created || 0) - (a.seen || a.created || 0);
+            if (jobSort === "state_asc") return String(a.state).localeCompare(String(b.state));
+            return (b.created || 0) - (a.created || 0);
+          });
+          const totalPages = Math.max(1, Math.ceil(filtered.length / jobsPerPage));
+          const safePage = Math.min(jobPage, totalPages - 1);
+          const visible = filtered.slice(safePage * jobsPerPage, (safePage + 1) * jobsPerPage);
+          return (
+            <>
+              <div className="grid" role="search" aria-label="Фільтр завдань">
+                <label>Пошук
+                  <input value={jobSearch} placeholder="ID, назва або URL…" onChange={(e) => { setJobSearch(e.target.value); setJobPage(0); }} />
+                </label>
+                <label>Стан
+                  <select value={jobStateFilter} onChange={(e) => { setJobStateFilter(e.target.value); setJobPage(0); }}>
+                    <option value="all">Усі ({jobs.length})</option>
+                    <option value="active">Активні ({active.length})</option>
+                    <option value="READY">READY ({ready.length})</option>
+                    <option value="REVIEW">REVIEW</option>
+                    <option value="BLOCKED">BLOCKED</option>
+                    <option value="FAILED">FAILED</option>
+                    <option value="CANCELLED">CANCELLED</option>
+                  </select>
+                </label>
+                <label>Режим
+                  <select value={jobWorkflowFilter} onChange={(e) => { setJobWorkflowFilter(e.target.value); setJobPage(0); }}>
+                    <option value="all">Усі режими</option>
+                    <option value="highlights">Smart Highlights</option>
+                    <option value="story">Connect a Story</option>
+                    <option value="compilation">Longs Compilation</option>
+                  </select>
+                </label>
+                <label>Сортування
+                  <select value={jobSort} onChange={(e) => setJobSort(e.target.value)}>
+                    <option value="created_desc">Найновіші спочатку</option>
+                    <option value="created_asc">Найстаріші спочатку</option>
+                    <option value="updated_desc">Останні оновлення</option>
+                    <option value="state_asc">За статусом</option>
+                  </select>
+                </label>
+              </div>
+              <small className="muted">Показано {visible.length} із {filtered.length} завдань (сторінка {safePage + 1}/{totalPages}).</small>
+              {visible.map(jobRow)}
+              {filtered.length === 0 && <p className="muted">Немає завдань за цим фільтром.</p>}
+              {totalPages > 1 && (
+                <div className="actions">
+                  <button type="button" disabled={safePage === 0} onClick={() => setJobPage(safePage - 1)}>Попередня</button>
+                  <button type="button" disabled={safePage >= totalPages - 1} onClick={() => setJobPage(safePage + 1)}>Наступна</button>
+                </div>
+              )}
+            </>
+          );
+        })()}
         {page === "Editor" && (
           <>
             {chosen ? (

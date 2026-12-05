@@ -178,6 +178,7 @@ export default function CreatePage({
     [submitting, setSubmitting] = useState(false),
     [intervals, setIntervals] = useState(""),
     [music, setMusic] = useState([]),
+    [profiles, setProfiles] = useState([]),
     [additional, setAdditional] = useState([]),
     [primary, setPrimary] = useState({}),
     [plan, setPlan] = useState(null);
@@ -190,6 +191,29 @@ export default function CreatePage({
   const set = (key, value) => {
     setPlan(null);
     setForm((v) => ({ ...v, [key]: value }));
+  };
+  const selectProfile = (profileId) => {
+    setPlan(null);
+    const record = profiles.find((p) => p.id === profileId);
+    if (!record) {
+      setForm((v) => ({ ...v, content_profile: null, content_profile_revision: null }));
+      return;
+    }
+    const spec = record.spec;
+    setForm((v) => ({
+      ...v,
+      content_profile: record.id,
+      content_profile_revision: record.revision,
+      ranking_profile: spec.ranking_mode || v.ranking_profile,
+      source_category: spec.source_category || v.source_category,
+      framing_strategy: spec.framing_strategy || v.framing_strategy,
+      editing_intensity: spec.editing?.default_intensity || v.editing_intensity,
+      captions: spec.captions_enabled ?? v.captions,
+      caption_style: spec.caption_style || v.caption_style,
+      audio_mode: compilation && spec.audio_mode === 'voiceover' ? 'original' : (spec.audio_mode || v.audio_mode),
+      max_visual_model_calls: spec.model_budget?.max_visual_model_calls ?? v.max_visual_model_calls,
+      max_text_model_calls: spec.model_budget?.max_text_model_calls ?? v.max_text_model_calls,
+    }));
   };
   const changeWorkflow = (workflow) => {
     setPlan(null);
@@ -222,6 +246,9 @@ export default function CreatePage({
   useEffect(() => {
     api("/assets/music")
       .then(setMusic)
+      .catch(() => {});
+    api("/content-profiles")
+      .then((res) => setProfiles(res.profiles || []))
       .catch(() => {});
   }, []);
   useEffect(() => {
@@ -460,21 +487,50 @@ export default function CreatePage({
           </label>
         </div> : <div className="grid">
           <label>{compilation?'Максимум фрагментів':'Кількість кліпів'}
-            <input type="number" min="1" max="20" value={form.count} onChange={e=>set('count',+e.target.value)}/>
+            <input type="number" min="1" max={compilation ? 120 : 20} value={form.count} onChange={e=>set('count',+e.target.value)}/>
           </label>
-          {compilation && <label>Цільова тривалість, хв
-            <input type="number" min=".2" max="60" step=".1"
-              list="compilation-durations" value={form.target_duration==null?'':form.target_duration/60}
-              onChange={e=>set('target_duration',e.target.value?+e.target.value*60:null)}/>
-            <datalist id="compilation-durations"><option value="15"/><option value="20"/><option value="30"/></datalist>
-          </label>}
+          {compilation && <>
+            <label>Цільова тривалість, хв
+              <input type="number" min=".2" max="60" step=".1"
+                list="compilation-durations" value={form.target_duration==null?'':form.target_duration/60}
+                onChange={e=>set('target_duration',e.target.value?+e.target.value*60:null)}/>
+              <datalist id="compilation-durations"><option value="10"/><option value="15"/><option value="20"/><option value="30"/></datalist>
+            </label>
+            <label>Баланс джерел
+              <select value={form.source_balance_mode || 'balanced'} onChange={e=>set('source_balance_mode',e.target.value)}>
+                <option value="balanced">Balanced (рівномірний ±20%)</option>
+                <option value="proportional">Proportional (за тривалістю)</option>
+                <option value="quality_first">Quality First (за оцінкою)</option>
+                <option value="weighted">Weighted (за пріоритетом)</option>
+                <option value="chronological">Chronological (хронологічно)</option>
+              </select>
+            </label>
+          </>}
         </div>}
         <CompositionControls form={form} set={set} api={api} backgrounds={backgrounds} channels={settings?.channels||[]} thumbnail={metadata?.thumbnail} video={form.source.startsWith('upload:')?'/api/source-preview/'+form.source.slice(7):null}/>
         {!story && <div className="grid">
+          <label>Профіль контенту
+            <select value={form.content_profile || ''} onChange={(e)=>selectProfile(e.target.value)}>
+              <option value="">Вручну (без шаблону профілю)</option>
+              {profiles.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.spec.name}{p.spec.maturity === 'specialized_validated' ? ' · перевірений' : ''}
+                </option>
+              ))}
+            </select>
+          </label>
           <label>Відбір фрагментів
             <select value={form.ranking_profile || 'general_highlights'} onChange={(e)=>set('ranking_profile',e.target.value)}>
-              <option value="general_highlights">Загальні хайлайти</option>
-              <option value="gameplay_only">Gameplay Only</option>
+              <option value="general_highlights">Загальні хайлайти (мовлення + звук)</option>
+              <option value="gameplay_only">Візуальні / ігрові події</option>
+            </select>
+          </label>
+          <label>Інтенсивність авто-монтажу
+            <select value={form.editing_intensity||"manual"} onChange={e=>set("editing_intensity",e.target.value)}>
+              <option value="clean">Clean (чисті склейки)</option>
+              <option value="focused">Focused (стримане наближення)</option>
+              <option value="expressive">Expressive (зуми, повтори, стоп-кадр, SFX)</option>
+              <option value="manual">Manual (лише ручні ефекти)</option>
             </select>
           </label>
           {gameplay && <>
@@ -484,28 +540,22 @@ export default function CreatePage({
               </select>
             </label>
             <label>Встановлена візуальна модель Ollama
-              <input value={form.visual_model || ''} placeholder="Необов’язково, наприклад qwen3-vl:2b"
+              <input value={form.visual_model || ''} placeholder="Необов’язково, наприклад qwen3-vl:2b-instruct"
                 onChange={(e)=>set('visual_model',e.target.value.trim() || null)}/>
             </label>
             <label>Ліміт кандидатів на завдання
-              <input type="number" min="1" max="40" value={form.gameplay_max_proposals ?? ''}
+              <input type="number" min="1" max="120" value={form.gameplay_max_proposals ?? ''}
                 placeholder={String(Math.min(40, 4 * form.count))}
                 onChange={(e)=>set('gameplay_max_proposals',e.target.value ? Number(e.target.value) : null)}/>
             </label>
             {form.visual_model && <label>Ліміт викликів візуальної моделі
-              <input type="number" min="0" max="12" value={form.max_visual_model_calls ?? 4}
+              <input type="number" min="0" max="24" value={form.max_visual_model_calls ?? 4}
                 onChange={(e)=>set('max_visual_model_calls',Number(e.target.value))}/>
             </label>}
             <label>Пріоритет добору
               <select value={form.gameplay_focus||"balanced"} onChange={e=>set("gameplay_focus",e.target.value)}>
                 <option value="balanced">Усі ігрові події</option><option value="comedy">Комедія та NPC</option>
                 <option value="physics">Збої фізики й анімації</option><option value="stunts">Трюки й транспорт</option>
-              </select>
-            </label>
-            <label>Автоматичні ефекти
-              <select value={form.editing_intensity||"manual"} onChange={e=>set("editing_intensity",e.target.value)}>
-                <option value="manual">Лише ручні</option><option value="focused">Легке наближення</option>
-                <option value="expressive">Наближення та звукові акценти</option>
               </select>
             </label>
           </>}
@@ -530,9 +580,17 @@ export default function CreatePage({
           <ul>
           {plan.sources.map((item,index)=><li key={item.source_id}>
             {item.error ? 'Джерело '+(index+1)+' — '+item.error :
-              item.title+' · '+Math.round(item.selected_seconds)+' сек · '+item.input_resolution+'p'+(item.story_count?' · '+item.story_count+' частин':'')}
+              item.title+' · '+Math.round(item.selected_seconds)+' сек · '+item.input_resolution+'p'+(item.story_count?' · '+item.story_count+' частин':'')+(item.story_range?.feasible?` (допустимо ${item.story_range.min}–${item.story_range.max})`:'')}
           </li>)}
           </ul>
+          {plan.drive?.warning && (
+            <p className="warning">
+              {plan.drive.warning}{" "}
+              <button type="button" onClick={() => set("save_drive", false)}>
+                Перемкнути на локальний експорт
+              </button>
+            </p>
+          )}
           {plan.ready && plan.estimate && <p>
             Оцінка роботи · {(plan.estimate.selected_seconds/60).toFixed(1)} хв відео · до {(plan.estimate.audio_seconds_upper_bound/60).toFixed(1)} хв ASR · {plan.estimate.signal_windows} вікон, {plan.estimate.signal_fps} кадр/с · до {plan.estimate.text_call_limit} текстових і {plan.estimate.visual_call_limit} візуальних запитів
           </p>}
@@ -837,10 +895,10 @@ export default function CreatePage({
             <input
               type="checkbox"
               checked={!!form.publish_automatic}
-              disabled={!form.publish_channel || !form.save_drive}
+              disabled={!form.publish_channel}
               onChange={(e) => set("publish_automatic", e.target.checked)}
             />
-            Дозволена автоматична публікація
+            Дозволена автоматична публікація (працює з Drive або локальним MP4)
           </label>
         </section>
       </details>

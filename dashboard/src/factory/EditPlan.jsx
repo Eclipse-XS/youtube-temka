@@ -47,7 +47,10 @@ function CardEditor({label,card,onChange,coldOpen=false}) {
 
 export default function EditPlan({ job, api, post, act, onSaved }) {
   const plan = job.result.edit_plan;
-  const [segments,setSegments] = useState(plan.segments);
+  const [segments,setSegmentsRaw] = useState(plan.segments);
+  const [undoStack,setUndoStack] = useState([]);
+  const [redoStack,setRedoStack] = useState([]);
+  const [activeSceneId,setActiveSceneId] = useState(plan.segments[0]?.id ?? null);
   const [target,setTarget] = useState(plan.target_duration);
   const [preview,setPreview] = useState(null);
   const [saving,setSaving] = useState(false);
@@ -57,6 +60,32 @@ export default function EditPlan({ job, api, post, act, onSaved }) {
   const [chapterTitles,setChapterTitles] = useState(plan.chapter_titles??job.request.chapter_titles??false);
   const [styleSaved,setStyleSaved] = useState(null);
   const path = "/jobs/"+job.id;
+  const setSegments = (updater) => {
+    setSegmentsRaw((prev) => {
+      const next = typeof updater === "function" ? updater(prev) : updater;
+      if (next !== prev) {
+        setUndoStack((stack) => [...stack.slice(-24), prev]);
+        setRedoStack([]);
+      }
+      return next;
+    });
+  };
+  const undo = () => {
+    if (!undoStack.length) return;
+    const previous = undoStack[undoStack.length - 1];
+    setUndoStack((s) => s.slice(0, -1));
+    setRedoStack((s) => [...s.slice(-24), segments]);
+    setSegmentsRaw(previous);
+  };
+  const redo = () => {
+    if (!redoStack.length) return;
+    const next = redoStack[redoStack.length - 1];
+    setRedoStack((s) => s.slice(0, -1));
+    setUndoStack((s) => [...s.slice(-24), segments]);
+    setSegmentsRaw(next);
+  };
+  const hasUnsavedEdits = JSON.stringify(segments) !== JSON.stringify(plan.segments) || target !== plan.target_duration;
+  const previewFresh = job.result.preview?.revision === plan.revision && !hasUnsavedEdits;
   const length = segments.reduce((sum,s)=>sum+s.end_seconds-s.start_seconds-
     (s.transition==="crossfade"?(s.transition_duration??.5):0),(intro?.duration||0)+(outro?.duration||0));
   const change = (id,key,value) => setSegments(items=>items.map(s=>s.id===id?{...s,[key]:value}:s));
@@ -72,16 +101,67 @@ export default function EditPlan({ job, api, post, act, onSaved }) {
           ({id,start_seconds,end_seconds,transition,transition_duration,hook,sounds,effects,caption_track}))};
       if (action) await post(path+"/"+action,body);
       else await api(path+"/edit-plan",{method:"PATCH",body:JSON.stringify(body)});
+      setUndoStack([]);
+      setRedoStack([]);
       await onSaved();
     } finally {
       setSaving(false);
     }
   });
   return <section>
-    <h2>План монтажу</h2>
-    <p>{length.toFixed(1)} сек · {segments.length} фрагментів</p>
+    <h2>План монтажу · ревізія {plan.revision}</h2>
+    <p>
+      {length.toFixed(1)} сек · {segments.length} фрагментів ·{" "}
+      <strong>{previewFresh ? `Відеопрев’ю актуальне (rev ${plan.revision})` : hasUnsavedEdits ? "Є незбережені зміни" : "Орієнтовний план (без свіжого відеопрев’ю)"}</strong>
+    </p>
+    <div className="actions">
+      <button type="button" disabled={!undoStack.length} onClick={undo}>Скасувати дію ({undoStack.length})</button>
+      <button type="button" disabled={!redoStack.length} onClick={redo}>Повернути ({redoStack.length})</button>
+    </div>
+    <div aria-label="Таймлайн сцен" style={{display:"flex",gap:"4px",overflowX:"auto",padding:"8px 0",margin:"8px 0",borderTop:"1px solid rgba(255,255,255,0.12)",borderBottom:"1px solid rgba(255,255,255,0.12)"}}>
+      {segments.map((s, idx) => {
+        const dur = Math.max(0.5, s.end_seconds - s.start_seconds);
+        const pct = Math.max(6, Math.round((dur / Math.max(1, length)) * 100));
+        const selected = activeSceneId === s.id;
+        return (
+          <button
+            key={s.id}
+            type="button"
+            onClick={() => {
+              setActiveSceneId(s.id);
+              document.getElementById(`scene-card-${s.id}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+            }}
+            style={{
+              flex: `${pct} 0 auto`,
+              minWidth: "84px",
+              textAlign: "left",
+              padding: "6px 8px",
+              border: selected ? "2px solid #7c8cff" : "1px solid rgba(255,255,255,0.2)",
+              borderRadius: "6px",
+              fontSize: "12px",
+            }}
+          >
+            <b>#{idx + 1}</b> · {dur.toFixed(1)}с<br />
+            <small>{s.source_id} · {s.transition}{(s.effects?.length || 0) > 0 ? ` · ${s.effects.length}fx` : ""}{(s.sounds?.length || 0) > 0 ? ` · ${s.sounds.length}sfx` : ""}</small>
+          </button>
+        );
+      })}
+    </div>
+    {job.result.source_balance && (
+      <details>
+        <summary>Баланс джерел ({job.result.source_balance.mode}) · {job.result.source_balance.all_within_tolerance ? "в межах ±20%" : "є відхилення"}</summary>
+        <ul>
+          {Object.entries(job.result.source_balance.sources || {}).map(([sid, info]) => (
+            <li key={sid}>
+              <b>{sid}</b>: {info.selected_seconds}с / ціль {info.target_seconds}с ({info.deviation_pct >= 0 ? "+" : ""}{info.deviation_pct}%)
+              {info.shortfall_reason ? ` · ${info.shortfall_reason}` : ""}
+            </li>
+          ))}
+        </ul>
+      </details>
+    )}
     {job.result.preview?.revision===plan.revision && <details open>
-      <summary>Відеопрев’ю ревізії {plan.revision}</summary>
+      <summary>Rendered timeline proxy · ревізія {plan.revision}{hasUnsavedEdits ? " (застаріле після локальних правок)" : ""}</summary>
       {job.result.preview.files.map(name=><video key={name} controls preload="metadata"
         src={`/api${path}/files/${name}?revision=${plan.revision}`}/>)}
     </details>}
@@ -114,10 +194,22 @@ export default function EditPlan({ job, api, post, act, onSaved }) {
         url.searchParams.set("t",Math.floor(start)+"s");
         sourceLink = url.toString();
       }
-      return <article className="candidate" key={s.id}>
+      return <article className="candidate" id={`scene-card-${s.id}`} key={s.id}>
         <b>{s.title}</b>
         <p>{source.title} · {start.toFixed(1)}–{end.toFixed(1)} сек у джерелі</p>
         <small>{s.score==null?"":'Оцінка '+s.score.toFixed(1)+' · '}{s.reason}</small>
+        {!!s.edit_decisions?.length && (
+          <details>
+            <summary>Рішення Edit Director ({s.edit_decisions.length})</summary>
+            <ul>
+              {s.edit_decisions.map((d, di) => (
+                <li key={di}>
+                  <code>{d.effect_type}</code> ({d.start}–{d.end} с) · {d.purpose} <small>({d.evidence})</small>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         <div className="grid">
           <label>Початок від початку аналізу, сек
             <input type="number" min="0" step=".1" value={s.start_seconds}
