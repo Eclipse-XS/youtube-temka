@@ -375,12 +375,19 @@ def _render(source,output,transcript,start,end,request,background=None,tick=lamb
     width,height=delivery_dimensions(request,preview)
     scale=height/delivery_dimensions(request)[1]
     preset=request.preset
-    framing={'strategy':preset}
+    strategy=getattr(request,'framing_strategy',None)
+    if strategy and strategy!='auto':
+        preset={'original':'blur','full_frame':'blur','blur_background':'blur','center_crop':'crop',
+                'face_crop':'smart','action_crop':'action','split_screen':'gameplay'}.get(strategy,preset)
+    framing={'strategy':strategy or preset}
     if preset=='auto':preset='gameplay' if background and background.is_file() else 'smart'
     trajectory=None
-    if request.mode=='shorts' and preset=='smart':
-        from .framing import trajectory as track,dedupe_sendcmd_lines
-        trajectory,framing=track(source,duration)
+    if request.mode=='shorts' and preset in ('smart','action'):
+        from .framing import action_trajectory,trajectory as track,dedupe_sendcmd_lines
+        if preset=='action':
+            trajectory,framing=action_trajectory(source,duration)
+        else:
+            trajectory,framing=track(source,duration)
         if trajectory:
             crop_w,crop_h,positions=trajectory
             commands=output.with_suffix('.camera.txt')
@@ -398,7 +405,7 @@ def _render(source,output,transcript,start,end,request,background=None,tick=lamb
         top=2*round(height*request.split_ratio/2)
         bottom=height-top
         graph=f'{video_input}scale={width}:{top}:force_original_aspect_ratio=increase,crop={width}:{top},setsar=1[top];[1:v]scale={width}:{bottom}:force_original_aspect_ratio=increase,crop={width}:{bottom},setsar=1[bottom];[top][bottom]vstack[v]'
-    elif preset=='smart' and trajectory:
+    elif preset in ('smart','action') and trajectory:
         graph=f"{video_input}sendcmd=f='{escape_filter_value(str(commands.resolve()))}',crop@c={crop_w}:{crop_h}:{positions[0]}:0,scale={width}:{height},setsar=1[v]"
     elif preset=='crop':
         # Explicit center framing fallback; no unverified face-tracking claim.
@@ -444,8 +451,24 @@ def _render(source,output,transcript,start,end,request,background=None,tick=lamb
         logo=logo_path or config.DATA/'logos'/request.logo_asset
         if not logo.is_file():raise ValueError('Selected logo is unavailable')
         args+=['-threads','1','-i',str(logo)]
-        margin=round(32*scale)
-        graph+=f';[{next_input}:v]scale={max(margin,width//8)}:{max(margin,height//8)}:force_original_aspect_ratio=decrease[logo];{video}[logo]overlay=W-w-{margin}:{margin}[branded]'
+        margin=round(getattr(request,'logo_margin',32)*scale)
+        logo_fraction=float(getattr(request,'logo_size',0.125))
+        logo_w=max(max(16,margin),int(round(width*logo_fraction)))
+        logo_h=max(max(16,margin),int(round(height*logo_fraction)))
+        opacity=float(getattr(request,'logo_opacity',1.0))
+        position=getattr(request,'logo_position','top_right')
+        coords={
+            'top_right':f'W-w-{margin}:{margin}',
+            'top_left':f'{margin}:{margin}',
+            'bottom_right':f'W-w-{margin}:H-h-{margin}',
+            'bottom_left':f'{margin}:H-h-{margin}',
+        }.get(position,f'W-w-{margin}:{margin}')
+        logo_chain=f'[{next_input}:v]scale={logo_w}:{logo_h}:force_original_aspect_ratio=decrease,format=rgba'
+        if opacity < 0.999:
+            logo_chain+=f',colorchannelmixer=aa={opacity:.3f}'
+        if getattr(request,'logo_animation','none')=='fade':
+            logo_chain+=',fade=t=in:st=0:d=0.4:alpha=1'
+        graph+=f';{logo_chain}[logo];{video}[logo]overlay={coords}[branded]'
         video='[branded]';next_input+=1
     if request.cta_text:
         cta_size=round(32*scale)

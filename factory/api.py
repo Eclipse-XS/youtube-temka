@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from . import config, store, media
 from .brand_kits import apply_kit, router as brand_kits_router
+from .content_profiles import apply_profile, router as content_profiles_router
 from .models import JobRequest, TimelineCaptionTrack, TimelineCard, TimelineEffect, TimelineHook, TimelineSound
 from .resources import preflight, usage
 
@@ -46,6 +47,7 @@ async def lifespan(app):
 
 app=FastAPI(title='AI Content Factory',lifespan=lifespan)
 app.include_router(brand_kits_router)
+app.include_router(content_profiles_router)
 
 
 def drive_is_configured():
@@ -312,6 +314,7 @@ def preflight_job(body: JobRequest):
     from .signals import MAX_WINDOWS, WINDOW_SECONDS
     from .timeline import story_part_count
 
+    body = apply_profile(body)
     body = apply_kit(body)
     sources = body.sources or [CompilationSource(source=body.source,start=body.start,end=body.end)]
     checked = []
@@ -326,6 +329,10 @@ def preflight_job(body: JobRequest):
             if body.resolution != 'best' and data['platform']!='local' and not any(r<=body.resolution for r in data['resolutions']):
                 raise ValueError('No source format matches the selected input resolution')
             if body.workflow=='story':
+                overlap = body.series_overlap
+                min_c = max(1, math.ceil((span - overlap) / (body.maximum - overlap) - 1e-9))
+                max_c = min(100, math.floor((span - overlap) / (body.minimum - overlap) + 1e-9))
+                record['story_range'] = {'min': min_c, 'max': max_c, 'feasible': min_c <= max_c}
                 record['story_count'] = story_part_count(body,span)
             if any(b>end for _,b in body.intervals):
                 raise ValueError('A manual interval extends beyond the source')
@@ -354,8 +361,20 @@ def preflight_job(body: JobRequest):
     if body.gameplay_only:
         audio=min(audio,body.maximum*body.count)
     target=body.target_duration or (900 if body.workflow=='compilation' else body.maximum*body.count)
+    drive_check = {'requested': bool(body.save_drive), 'configured': drive_is_configured(), 'local_export_available': True}
+    if body.save_drive and not drive_check['configured']:
+        drive_check['warning'] = 'Google Drive credentials are not configured; switch to Local Export or mount Drive credentials.'
     return {'sources':checked,'ready':all('error' not in item for item in checked),
             'shorts_max_seconds':config.SHORTS_MAX_SECONDS,
+            'drive':drive_check,
+            'effective_config':{
+                'content_profile':body.content_profile,
+                'content_profile_revision':body.content_profile_revision,
+                'framing_strategy':body.framing_strategy or body.preset,
+                'editing_intensity':body.editing_intensity,
+                'source_balance_mode':body.source_balance_mode,
+                'save_drive':body.save_drive,
+            },
             'estimate':{'selected_seconds':sum(item.get('selected_seconds',0) for item in checked),
                         'audio_seconds_upper_bound':audio,
                         'asr_blocks':body.count*math.ceil(body.maximum/config.AUDIO_CHUNK_SECONDS)
@@ -389,6 +408,7 @@ def create(
             raise HTTPException(409, str(error)) from None
         if existing is not None:
             return existing
+    body = apply_profile(body)
     body = apply_kit(body)
     body.asr_model=body.asr_model or config.ASR_MODEL
     body.llm_model=body.llm_model or config.MODEL
@@ -430,9 +450,9 @@ def create(
 
 
 @app.get('/api/jobs')
-def jobs(limit:int=50,offset:int=0):
+def jobs(limit:int=50,offset:int=0,state:str|None=None,workflow:str|None=None,search:str|None=None,sort:str='created_desc'):
     if not 1<=limit<=200 or offset<0:raise HTTPException(422,'Use limit 1-200 and a nonnegative offset')
-    return store.list_jobs(limit,offset)
+    return store.list_jobs(limit,offset,state=state,workflow=workflow,search=search,sort=sort)
 
 
 @app.get('/api/jobs/{jid}')
@@ -441,6 +461,13 @@ def get_job(jid:str):
     if not value:
         raise HTTPException(404,'Job not found')
     return value
+
+
+@app.get('/api/jobs/{jid}/diagnostics')
+def job_diagnostics(jid:str):
+    from .diagnostics import diagnostic_report
+    job=get_job(jid)
+    return diagnostic_report(job,store.events(jid),store.operations(jid))
 
 
 @app.get('/api/jobs/{jid}/events')
@@ -481,6 +508,21 @@ def retry(jid:str):
     return get_job(jid)
 
 
+@app.post('/api/jobs/{jid}/clips/{index}/retry')
+def retry_clip(jid:str,index:int):
+    if index < 0:
+        raise HTTPException(422,'Invalid clip index')
+    try:
+        accepted = store.retry_clip(jid,index)
+    except KeyError:
+        raise HTTPException(404,'Job not found') from None
+    except ValueError as error:
+        raise HTTPException(409,str(error)) from None
+    if not accepted:
+        raise HTTPException(409,'Only failed, blocked or cancelled jobs can retry an individual clip')
+    return get_job(jid)
+
+
 @app.post('/api/jobs/{jid}/complete-local')
 def complete_local(jid: str):
     try:
@@ -493,7 +535,7 @@ def complete_local(jid: str):
 
 
 class EditSegment(BaseModel):
-    id: int = Field(ge=1, le=30)
+    id: int = Field(ge=1, le=120)
     start_seconds: float = Field(ge=0, allow_inf_nan=False)
     end_seconds: float = Field(gt=0, allow_inf_nan=False)
     transition: Literal['cut','fade','crossfade'] = 'cut'
@@ -506,7 +548,7 @@ class EditSegment(BaseModel):
 
 class EditPlanUpdate(BaseModel):
     revision: int = Field(ge=1)
-    segments: list[EditSegment] = Field(min_length=1, max_length=30)
+    segments: list[EditSegment] = Field(min_length=1, max_length=120)
     target_duration: float | None = Field(default=None,ge=10,le=3600,allow_inf_nan=False)
     intro: TimelineCard | None = None
     outro: TimelineCard | None = None
@@ -829,9 +871,15 @@ def checkpoint(jid:str,body:Checkpoint):
 
 
 @app.get('/api/publisher')
-def publisher():
+def publisher(limit:int=200,offset:int=0):
     from .publisher import channels, history
-    return {'channels':channels(),'publications':history()}
+    return {'channels':channels(),'publications':history(limit=limit,offset=offset)}
+
+
+@app.get('/api/publisher/readiness')
+def publisher_readiness():
+    from .publisher import channel_readiness
+    return {'channels':channel_readiness()}
 
 
 @app.post('/api/publisher/discover')

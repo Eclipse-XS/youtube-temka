@@ -11,6 +11,32 @@ class DeliveryError(ValueError):
     pass
 
 
+def preflight():
+    """Verify Google Drive OAuth refresh and destination without modifying credentials."""
+    import os
+    import httpx
+    from .drive import BASE, Drive, OAuthRefreshError
+
+    drive = None
+    try:
+        drive = Drive()
+        parent = os.environ.get('DRIVE_PARENT_ID')
+        if parent and hasattr(drive, 'private_destination'):
+            drive.private_destination(parent)
+        if hasattr(drive, 'request'):
+            drive.request('GET', BASE + '/files', params={'pageSize': 1, 'fields': 'files(id)'})
+        return {'authorized': True, 'status': 'CONNECTED', 'reason': None}
+    except OAuthRefreshError as error:
+        if error.reason == 'invalid_grant':
+            raise DeliveryError('Drive OAuth refresh token expired or revoked (invalid_grant). Renew Drive authorization or switch to local export.') from None
+        raise DeliveryError(f'Drive OAuth refresh failed ({error.reason or error.status}). Reconnect Drive or switch to local export.') from None
+    except (ValueError, OSError, KeyError, TypeError, httpx.HTTPError):
+        raise DeliveryError('Drive authorization or destination is unavailable. Reconnect Drive or select local export.') from None
+    finally:
+        if drive is not None:
+            drive.close()
+
+
 def artifact_path(root, name):
     if not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,199}', name):
         raise DeliveryError('Invalid filename in the saved Drive delivery package')

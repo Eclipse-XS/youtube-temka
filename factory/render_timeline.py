@@ -115,29 +115,12 @@ def validate_scene_edits(scene, duration):
             previous_end[group] = effect.end
 
 
-def edit_gameplay(candidate, request):
-    review = candidate.get('visual_review') or {}
-    focus = review.get('action_focus')
-    frames = candidate.get('source_frame_times', [])
-    payoff = review.get('payoff_frame')
-    if (not request.gameplay_only or request.silence_removal or request.editing_intensity == 'manual' or not focus or
-            review.get('uncertain',True) or payoff is None or not 2 <= payoff <= len(frames)):
+def edit_gameplay(candidate, request, *, scene_id=None, history=None, profile=None):
+    from .edit_director import direct_scene
+
+    if not request.gameplay_only and request.editing_intensity == 'manual':
         return candidate
-    start, end = candidate['start_seconds'], candidate['end_seconds']
-    point = frames[payoff-1] - candidate.get('source_offset',request.start) - start
-    duration = end-start
-    if not .4 <= point <= duration-.5:
-        return candidate
-    begin, finish = round(point-.25,3), round(point+.45,3)
-    kind = 'animated_zoom' if request.editing_intensity == 'expressive' else 'punch_in'
-    distribution = dict(candidate)
-    distribution.setdefault('effects',[{'kind':kind,'start':begin,'end':finish,'scale':1.22,
-                                        'x':focus['x'],'y':focus['y']}])
-    if (request.editing_intensity == 'expressive' and request.audio_mode != 'silent' and
-            review.get('category') in ('unexpected_collision','vehicle_crash') and
-            candidate.get('evidence',{}).get('audio_onset',1)<.02):
-        distribution.setdefault('sounds',[{'kind':'impact','start':round(point,3),'gain':.15}])
-    return distribution
+    return direct_scene(candidate, request, scene_id=scene_id, history=history, profile=profile)
 
 
 def build(candidates, request, source_limits, revision, target_duration=None):
@@ -156,9 +139,14 @@ def build(candidates, request, source_limits, revision, target_duration=None):
     if request.intro and not request.intro.after_cold_open:
         position += add_card('intro', request.intro)
     previous_theme = None
+    previous_candidate = None
+    director_history = []
+    from .content_profiles import resolve_spec
+    from .edit_director import choose_transition
+    active_profile = resolve_spec(request)
     for index, candidate in enumerate(candidates):
-        candidate = edit_gameplay(candidate,request)
         scene_id = str(candidate.get('id', index + 1))
+        candidate = edit_gameplay(candidate, request, scene_id=scene_id, history=director_history, profile=active_profile)
         source = candidate.get('source_id', 'source-1')
         offset = candidate.get('source_offset', request.start)
         start = round((offset + candidate['start_seconds']) * 1000)
@@ -167,8 +155,12 @@ def build(candidates, request, source_limits, revision, target_duration=None):
         validate_scene_edits(candidate, candidate['end_seconds'] - candidate['start_seconds'])
         if request.silence_removal and any(candidate.get(key) for key in ('hook', 'sounds', 'effects', 'caption_track')):
             raise ValueError('Manual timed events require pause removal to be disabled')
-        transition = candidate.get('transition', request.transition)
-        seconds = candidate.get('transition_duration')
+        if 'transition' in candidate or request.mode != 'longs' or previous_candidate is None:
+            transition = candidate.get('transition', request.transition)
+            seconds = candidate.get('transition_duration')
+        else:
+            transition, seconds = choose_transition(previous_candidate, candidate, request, active_profile)
+        previous_candidate = candidate
         overlap = round((seconds or .5) * 1000) if transition == 'crossfade' else 0
         position -= overlap
         finishing = position + duration

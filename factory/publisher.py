@@ -3,6 +3,7 @@
 No public visibility is possible without a per-channel policy and an explicit
 public/scheduled queue request. Uncertain outcomes cannot start a new upload.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,7 @@ import time
 import uuid
 from datetime import datetime,timezone,timedelta
 import httpx
-from . import store
+from . import config, store
 from .drive import Drive, OAuthRefreshError, BASE, CHUNK, acknowledged
 
 YT='https://www.googleapis.com/youtube/v3'
@@ -111,10 +112,10 @@ def set_policy(channel,daily_limit=None,public_allowed=None,automatic=None,inter
             db.execute('INSERT OR REPLACE INTO channel_preferences VALUES(?,?)',(channel,json.dumps(preferences,ensure_ascii=False)))
 
 
-def history():
+def history(limit=200, offset=0):
     with store.connect() as db:
         rows=[]
-        for row in db.execute('SELECT * FROM publications ORDER BY created DESC LIMIT 200'):
+        for row in db.execute('SELECT * FROM publications ORDER BY created DESC LIMIT ? OFFSET ?', (min(500, max(1, int(limit))), max(0, int(offset)))):
             value=dict(row)
             value.pop('session',None)
             value['editable']=row['session'] is None and row['video_id'] is None and row['state'] in ('QUEUED','FAILED')
@@ -123,6 +124,77 @@ def history():
             value['thumbnail_status']=dict(artifact) if artifact else None
             rows.append(value)
         return rows
+
+
+def channel_readiness():
+    """Evaluate real read-only OAuth & policy readiness for every configured channel without mutating tokens."""
+    saved = channels()
+    results = []
+    for ch in saved:
+        status = 'AUTHORIZED'
+        reason = None
+        client = None
+        try:
+            token_file(ch['alias'])
+        except ValueError:
+            status = 'MISSING_CREDENTIALS'
+            reason = 'YouTube OAuth credential file is missing from YOUTUBE_TOKEN_DIR.'
+            results.append({'channel_id': ch['id'], 'alias': ch['alias'], 'title': ch['title'],
+                            'status': status, 'reason': reason, 'public_allowed': bool(ch['public_allowed']),
+                            'automatic': bool(ch['automatic'])})
+            continue
+        try:
+            client = youtube_client(ch['alias'])
+            found = youtube_channels(client, 'id')
+            if ch['id'] not in {item['id'] for item in found}:
+                status = 'WRONG_CHANNEL'
+                reason = 'Authorized OAuth token belongs to a different YouTube channel.'
+        except PublicationError as error:
+            msg = str(error)
+            low = msg.lower()
+            if 'invalid_grant' in low or 'expired' in low:
+                status = 'EXPIRED'
+            elif 'invalid_scope' in low or 'scopes' in low:
+                status = 'SCOPE_MISMATCH'
+            elif 'quota' in low or 'limit' in low:
+                status = 'QUOTA_OR_API_ERROR'
+            elif 'network' in low or 'reach google' in low:
+                status = 'NETWORK_ERROR'
+            else:
+                status = 'INVALID_CREDENTIALS'
+            reason = msg
+        except (httpx.HTTPError, ValueError, KeyError, OSError):
+            status = 'NETWORK_ERROR'
+            reason = 'Could not verify channel readiness against YouTube API.'
+        finally:
+            if client:
+                client.close()
+        results.append({'channel_id': ch['id'], 'alias': ch['alias'], 'title': ch['title'],
+                        'status': status, 'reason': reason, 'public_allowed': bool(ch['public_allowed']),
+                        'automatic': bool(ch['automatic'])})
+    return results
+
+
+def _resolve_local_artifact(jid, output):
+    """Locate and verify a locally stored validated MP4 when Drive delivery is not used."""
+    name = output.get('name')
+    expected_hash = output.get('output_hash')
+    if not name or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,199}\.mp4', name):
+        return None
+    if output.get('validation', {}).get('validated') is not True:
+        return None
+    root = (config.SCRATCH / jid).resolve()
+    path = (root / name).resolve()
+    if path.parent != root or not path.is_file() or path.is_symlink():
+        return None
+    size = path.stat().st_size
+    if size <= 0:
+        return None
+    if expected_hash:
+        with path.open('rb') as fh:
+            if hashlib.file_digest(fh, 'sha256').hexdigest() != expected_hash:
+                return None
+    return {'provider': 'local', 'job': jid, 'name': name, 'size': size, 'output_hash': expected_hash}
 
 
 def publication_status(privacy,publish_at):
@@ -199,8 +271,14 @@ def enqueue(jid,index,channel,title=None,description=None,privacy='private',publ
         output=job['result']['outputs'][index]
     except (KeyError,IndexError):
         raise ValueError('Output not found') from None
-    if not output.get('drive') or not job['result'].get('cloud_verified'):
-        raise ValueError('Verify the Drive upload before publishing')
+    local_artifact = None
+    if output.get('drive') and job['result'].get('cloud_verified'):
+        drive_ref = output['drive']
+    else:
+        drive_ref = None
+        local_artifact = _resolve_local_artifact(jid, output)
+        if not local_artifact:
+            raise ValueError('Verify the Drive upload or retain a validated local MP4 before publishing')
     if output.get('editorial',{}).get('technical_valid') is False or output.get('editorial',{}).get('status')=='REJECTED':raise ValueError('Output failed hard technical or duplicate checks; create a corrected version')
     if not output.get('approved') and not automatic:
         raise ValueError('Approve the output in Editor before publication')
@@ -251,7 +329,7 @@ def enqueue(jid,index,channel,title=None,description=None,privacy='private',publ
             next_time=schedule(db,channel,datetime.now(timezone.utc)+timedelta(hours=2),policy['daily_limit'],minutes,store.preferences(channel).get('timezone','UTC'),exclude=prior['id'] if prior else None)
             status={'privacyStatus':'private','publishAt':next_time.isoformat(),'selfDeclaredMadeForKids':False}
         pid=uuid.uuid4().hex
-        metadata={'snippet':snippet,'status':status,'drive':output['drive'],'automatic':automatic,'metadata_version':draft.get('version') if draft else None,'thumbnail':output.get('thumbnail'),'format':job['request'].get('mode','shorts'),'strict_metadata':bool(draft)}
+        metadata={'snippet':snippet,'status':status,'drive':drive_ref,'local_artifact':local_artifact,'automatic':automatic,'metadata_version':draft.get('version') if draft else None,'thumbnail':output.get('thumbnail'),'format':job['request'].get('mode','shorts'),'strict_metadata':bool(draft)}
         if prior:
             db.execute("UPDATE publications SET state='QUEUED',metadata=?,error=NULL WHERE id=? AND state='DRAFT' AND session IS NULL AND video_id IS NULL",(json.dumps(metadata,ensure_ascii=False),prior['id']))
             return prior['id']
@@ -355,7 +433,8 @@ def upload(publication):
         if current.get('render_id') and current.get('approved') and current.get('approved_render_id')!=current['render_id']:raise ValueError('Render approval changed; nothing uploaded')
         if queued.get('metadata_version') and current.get('publishing_metadata',{}).get('version')!=queued['metadata_version']:raise ValueError('Metadata version changed; nothing uploaded')
         body=json.loads(publication['metadata'])
-        remote=body.pop('drive')
+        remote=body.pop('drive',None)
+        local_artifact=body.pop('local_artifact',None)
         automatic=body.pop('automatic',False)
         internal={k:body.pop(k,None) for k in ('metadata_version','thumbnail','format','strict_metadata')}
         with store.connect() as db:
@@ -366,7 +445,16 @@ def upload(publication):
         authorized=youtube_channels(youtube,'id')
         if publication['channel'] not in [c['id'] for c in authorized]:
             raise PublicationError('YouTube OAuth is authorized for a different channel.')
-        drive=Drive()
+        local_path=None
+        if remote:
+            drive=Drive()
+        elif local_artifact:
+            verified_local=_resolve_local_artifact(publication['job'],current)
+            if not verified_local or verified_local['name']!=local_artifact.get('name') or verified_local['output_hash']!=local_artifact.get('output_hash'):
+                raise ValueError('Local artifact is missing or changed after validation; publication blocked')
+            local_path=(config.SCRATCH/publication['job']/verified_local['name']).resolve()
+        else:
+            raise ValueError('No verified Drive or local artifact is available for publication')
         scheduled=body['status'].get('publishAt')
         if scheduled and datetime.fromisoformat(scheduled.replace('Z','+00:00'))<=datetime.now(timezone.utc):
             if publication['session']:
@@ -380,7 +468,7 @@ def upload(publication):
                 from .calendar import schedule
                 next_time=schedule(db,publication['channel'],datetime.now(timezone.utc)+timedelta(hours=2),policy['daily_limit'],minutes,store.preferences(publication['channel']).get('timezone','UTC'),exclude=pid)
                 body['status']['publishAt']=next_time.isoformat()
-                db.execute('UPDATE publications SET metadata=? WHERE id=?',(json.dumps({**body,**internal,'drive':remote,'automatic':automatic},ensure_ascii=False),pid))
+                db.execute('UPDATE publications SET metadata=? WHERE id=?',(json.dumps({**body,**internal,'drive':remote,'local_artifact':local_artifact,'automatic':automatic},ensure_ascii=False),pid))
         if internal.get('strict_metadata') and not publication['session'] and not publication.get('video_id'):
             categories=youtube.request('GET',YT+'/videoCategories',params={'part':'snippet','id':body['snippet']['categoryId']}).json().get('items',[])
             if not any(c.get('id')==body['snippet']['categoryId'] and c.get('snippet',{}).get('assignable') for c in categories):raise ValueError('YouTube category is not assignable; correct publishing metadata before retry')
@@ -389,11 +477,14 @@ def upload(publication):
             # Reconcile it directly; never depend on a possibly expired session.
             complete(pid,{'id':publication['video_id']},body,youtube,publication['channel'])
             return
-        file_id=remote['id']
-        verified=drive.request('GET',BASE+'/files/'+file_id,params={'fields':'id,size,md5Checksum','supportsAllDrives':'true'}).json()
-        if verified.get('md5Checksum')!=remote.get('md5Checksum') or verified.get('size')!=remote.get('size'):
-            raise ValueError('Drive artifact changed after verification; publication blocked')
-        total=int(verified['size'])
+        if remote:
+            file_id=remote['id']
+            verified=drive.request('GET',BASE+'/files/'+file_id,params={'fields':'id,size,md5Checksum','supportsAllDrives':'true'}).json()
+            if verified.get('md5Checksum')!=remote.get('md5Checksum') or verified.get('size')!=remote.get('size'):
+                raise ValueError('Drive artifact changed after verification; publication blocked')
+            total=int(verified['size'])
+        else:
+            total=local_path.stat().st_size
         checkpoint(pid,total=total)
         session=publication['session']
         offset=0
@@ -418,20 +509,28 @@ def upload(publication):
             checkpoint(pid,session=session)
         while offset<total:
             end=min(offset+CHUNK,total)-1
-            # Bound memory even if Drive ignores Range. Never materialize a full MP4.
-            with drive.client.stream('GET',BASE+'/files/'+file_id,params={'alt':'media','supportsAllDrives':'true'},headers={'Range':f'bytes={offset}-{end}'}) as source:
-                if source.status_code!=206:
-                    raise ValueError('Drive did not honor a bounded Range request; upload stopped without a local copy')
-                if source.headers.get('Content-Range')!=f'bytes {offset}-{end}/{total}':
-                    raise ValueError('Drive returned an unexpected byte range')
-                content=bytearray()
-                for chunk in source.iter_bytes(256*1024):
-                    if len(content)+len(chunk)>CHUNK:
-                        raise ValueError('Drive response exceeded the bounded transfer size')
-                    content.extend(chunk)
-                if len(content)!=end-offset+1:
-                    raise ValueError('Drive returned an incomplete chunk; retry the saved upload session')
-            response=youtube.client.put(session,content=bytes(content),headers={'Content-Type':'video/mp4','Content-Length':str(len(content)),'Content-Range':f'bytes {offset}-{end}/{total}'})
+            if remote:
+                # Bound memory even if Drive ignores Range. Never materialize a full MP4.
+                with drive.client.stream('GET',BASE+'/files/'+file_id,params={'alt':'media','supportsAllDrives':'true'},headers={'Range':f'bytes={offset}-{end}'}) as source:
+                    if source.status_code!=206:
+                        raise ValueError('Drive did not honor a bounded Range request; upload stopped without a local copy')
+                    if source.headers.get('Content-Range')!=f'bytes {offset}-{end}/{total}':
+                        raise ValueError('Drive returned an unexpected byte range')
+                    content=bytearray()
+                    for chunk in source.iter_bytes(256*1024):
+                        if len(content)+len(chunk)>CHUNK:
+                            raise ValueError('Drive response exceeded the bounded transfer size')
+                        content.extend(chunk)
+                    if len(content)!=end-offset+1:
+                        raise ValueError('Drive returned an incomplete chunk; retry the saved upload session')
+                payload_bytes=bytes(content)
+            else:
+                with local_path.open('rb') as source_file:
+                    source_file.seek(offset)
+                    payload_bytes=source_file.read(end-offset+1)
+                if len(payload_bytes)!=end-offset+1:
+                    raise ValueError('Local artifact returned an incomplete chunk; retry the saved upload session')
+            response=youtube.client.put(session,content=payload_bytes,headers={'Content-Type':'video/mp4','Content-Length':str(len(payload_bytes)),'Content-Range':f'bytes {offset}-{end}/{total}'})
             if response.status_code in (200,201):
                 complete(pid,response.json(),body,youtube,publication['channel'])
                 return

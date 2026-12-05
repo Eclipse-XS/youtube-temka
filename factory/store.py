@@ -177,9 +177,24 @@ def finish_open_operations(db, jid, now, status, error_code=None):
                   WHERE job=? AND status='running' ''', (status,now,now,error_code,jid))
 
 
-def list_jobs(limit=200,offset=0):
+def list_jobs(limit=200,offset=0,*,state=None,workflow=None,search=None,sort='created_desc'):
+    clauses=[];params=[]
+    if state:
+        clauses.append('state=?');params.append(state.upper())
+    if workflow:
+        clauses.append("(json_extract(request,'$.workflow')=? OR (json_extract(request,'$.workflow') IS NULL AND json_extract(request,'$.mode')=?))")
+        params.extend([workflow,workflow])
+    if search:
+        term=f'%{search.strip().lower()}%'
+        clauses.append("(lower(id) LIKE ? OR lower(coalesce(json_extract(request,'$.source'),'')) LIKE ? OR lower(coalesce(json_extract(result,'$.source.title'),'')) LIKE ?)")
+        params.extend([term,term,term])
+    order={'created_desc':'created DESC','created_asc':'created ASC',
+           'updated_desc':'coalesce(seen,created) DESC','state_asc':'state ASC, created DESC'}.get(sort,'created DESC')
+    where=(' WHERE '+' AND '.join(clauses)) if clauses else ''
+    sql=f'SELECT * FROM jobs{where} ORDER BY {order} LIMIT ? OFFSET ?'
+    params.extend([min(200,max(1,limit)),max(0,offset)])
     with connect() as db:
-        return [decode(r,db) for r in db.execute('SELECT * FROM jobs ORDER BY created DESC LIMIT ? OFFSET ?',(min(200,max(1,limit)),max(0,offset))).fetchall()]
+        return [decode(r,db) for r in db.execute(sql,params).fetchall()]
 
 
 def can_claim_remote(payload):
@@ -302,6 +317,11 @@ def update(jid, lease, state=None, result=None, error=None, current=None, total=
                 if metadata:
                     provenance=metadata.pop('_provenance',{})
                     db.execute('INSERT OR IGNORE INTO metadata_versions VALUES(?,?,?,?,?,?,?)',(jid,index,metadata['version'],json.dumps(metadata,ensure_ascii=False),json.dumps(provenance,ensure_ascii=False),time.time(),0))
+            if result.get('timeline_revision') == value.get('timeline_revision') and not result.get('previous_timeline_outputs'):
+                # Never regress completed-output counters during a retry of the same timeline revision.
+                for counter in ('clips_completed', 'validated_outputs'):
+                    if counter in result and isinstance(result[counter], int) and isinstance(value.get(counter), int):
+                        result[counter] = max(value[counter], result[counter])
             value.update(result)
         if state=='QUEUED':
             failure=value.get('failure')
@@ -392,6 +412,33 @@ def retry(jid):
                 message=f'Drive retry queued on {worker}, which holds the saved files. Bring it online if needed.'
             db.execute('INSERT INTO events VALUES(?,?,?,?)',(jid,time.time(),'QUEUED',message))
         return cur.rowcount == 1
+
+
+def retry_clip(jid, clip_index):
+    """Queue targeted retry of one failed clip while preserving all completed outputs and checkpoints."""
+    with connect() as db:
+        db.execute('BEGIN IMMEDIATE')
+        row = db.execute('SELECT state,result,lease FROM jobs WHERE id=?', (jid,)).fetchone()
+        if row is None:
+            raise KeyError(jid)
+        if row['lease'] is not None or row['state'] not in ('FAILED', 'BLOCKED', 'CANCELLED'):
+            return False
+        result = json.loads(row['result'])
+        tasks = dict(result.get('clip_tasks') or {})
+        key = str(clip_index)
+        if key not in tasks or tasks[key].get('status') != 'failed':
+            raise ValueError(f'Clip {clip_index + 1} is not in a failed state')
+        tasks[key] = {**tasks[key], 'status': 'retry_scheduled', 'retry_requested_at': time.time()}
+        result['clip_tasks'] = tasks
+        result['retry_clip_indices'] = sorted(set(result.get('retry_clip_indices') or []) | {int(clip_index)})
+        for transient in ('automatic_retries', 'retry_at', 'failure'):
+            result.pop(transient, None)
+        now = time.time()
+        db.execute("UPDATE jobs SET state='QUEUED',error=NULL,cancelled=0,lease=NULL,result=?,seen=? WHERE id=?",
+                   (json.dumps(result, ensure_ascii=False), now, jid))
+        db.execute('INSERT INTO events VALUES(?,?,?,?)',
+                   (jid, now, 'QUEUED', f'Targeted retry queued for clip {clip_index + 1}; completed clips preserved'))
+        return True
 
 
 def can_complete_locally(row, result):

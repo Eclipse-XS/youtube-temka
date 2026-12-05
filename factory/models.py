@@ -170,6 +170,11 @@ class JobRequest(BaseModel):
     series_overlap: float = Field(default=3,ge=0,le=5,allow_inf_nan=False)
     target_duration: float | None = Field(default=None,ge=10,le=3600,allow_inf_nan=False)
     logo_asset: str | None = Field(default=None,pattern=r'^[a-zA-Z0-9_-]+\.png$')
+    logo_position: Literal['top_right','top_left','bottom_right','bottom_left'] = 'top_right'
+    logo_size: float = Field(default=.125,ge=.05,le=.3,allow_inf_nan=False)
+    logo_opacity: float = Field(default=1.0,ge=.1,le=1.0,allow_inf_nan=False)
+    logo_margin: int = Field(default=32,ge=0,le=160)
+    logo_animation: Literal['none','fade'] = 'none'
     cta_text: str = Field(default='',max_length=120)
     intro: TimelineCard | None = None
     outro: TimelineCard | None = None
@@ -181,10 +186,14 @@ class JobRequest(BaseModel):
     llm_model: str | None = Field(default=None,pattern=r'^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$')
     start: float = Field(default=0, ge=0, allow_inf_nan=False)
     end: float | None = Field(default=1800, gt=0, le=86400, allow_inf_nan=False)
-    count: int = Field(default=5, ge=1, le=20)
+    count: int = Field(default=5, ge=1, le=120)
     minimum: float = Field(default=20, ge=5, le=600, allow_inf_nan=False)
     maximum: float = Field(default=60, ge=5, le=600, allow_inf_nan=False)
     preset: Literal['auto','smart','crop','blur','gameplay'] = 'auto'
+    framing_strategy: Literal['auto','original','full_frame','center_crop','action_crop','face_crop','blur_background','split_screen'] | None = None
+    content_profile: str | None = Field(default=None,pattern=r'^[a-z0-9][a-z0-9_-]{1,63}$')
+    content_profile_revision: int | None = Field(default=None,ge=1)
+    source_balance_mode: Literal['balanced','proportional','quality_first','weighted','chronological'] = 'balanced'
     audio_mode: Literal['original','music','silent','voiceover'] = 'original'
     music_asset: str | None = Field(default=None,pattern=r'^[a-zA-Z0-9_-]+\.(mp3|wav|mp4)$')
     tts_voice: Literal['af_heart','af_bella','am_michael','ef_dora','em_alex'] = 'af_heart'
@@ -195,13 +204,13 @@ class JobRequest(BaseModel):
     source_category: Literal['auto','podcast','stream','gameplay','visual'] = 'auto'
     ranking_profile: Literal['general_highlights','gameplay_only'] = 'general_highlights'
     gameplay_focus: Literal['balanced','comedy','physics','stunts'] = 'balanced'
-    editing_intensity: Literal['manual','focused','expressive'] = 'manual'
+    editing_intensity: Literal['clean','manual','focused','expressive'] = 'manual'
     gameplay_scan_fps: Literal[1,2,4] = 2
     gameplay_low_signal_fraction: float = Field(default=.2,ge=0,le=.5,allow_inf_nan=False)
-    gameplay_max_proposals: int | None = Field(default=None,ge=1,le=40)
+    gameplay_max_proposals: int | None = Field(default=None,ge=1,le=120)
     visual_model: str | None = Field(default=None,pattern=r'^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$')
     max_text_model_calls: int = Field(default=24,ge=0,le=96)
-    max_visual_model_calls: int = Field(default=4,ge=0,le=12)
+    max_visual_model_calls: int = Field(default=4,ge=0,le=24)
     max_model_context_tokens: int = Field(default=131072,ge=0,le=524288)
     max_model_output_tokens: int = Field(default=32768,ge=0,le=131072)
     max_model_seconds: int = Field(default=600,ge=0,le=3600)
@@ -267,8 +276,8 @@ class JobRequest(BaseModel):
         if self.text_mode=='custom' and not self.hook.strip():raise ValueError('Custom Text requires nonempty text')
         if self.series_mode=='connected' and self.mode!='shorts':raise ValueError('Connected Series requires Shorts')
         if self.series_mode=='connected' and self.series_overlap>=self.minimum:raise ValueError('Series overlap must be shorter than the minimum clip')
-        if self.publish_automatic and (not self.save_drive or not self.publish_channel):
-            raise ValueError('Automatic publishing requires a selected authorized channel and verified Drive storage')
+        if self.publish_automatic and not self.publish_channel:
+            raise ValueError('Automatic publishing requires a selected authorized channel')
         if (self.end is not None and self.end <= self.start) or self.minimum > self.maximum:
             raise ValueError('Invalid interval or clip duration bounds')
         for a,b in self.intervals:

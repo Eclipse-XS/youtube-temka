@@ -208,16 +208,28 @@ def compilation_plan(request, root, progress, update, previous=None):
     if previous is not None:
         return sources, previous
     target = request.target_duration or 900
+    card_seconds = (request.intro.duration if request.intro else 0.0) + (request.outro.duration if request.outro else 0.0)
+    balance_mode = getattr(request, 'source_balance_mode', 'balanced')
+    # Adaptively lift default 20-scene ceiling when target duration requires more scenes (e.g. 8-15 min Longs).
+    scene_budget = request.count
+    if request.target_duration and request.count == 20:
+        adaptive = math.ceil(max(10.0, target - card_seconds) / max(10.0, request.minimum)) + 5
+        scene_budget = min(120, max(request.count, adaptive))
     narrative = None
+    from .compilation import build_balance_report
+    source_prefs = {item.source_id: item for item in request.sources}
     if request.gameplay_only:
-        selected,duration,narrative = plan_gameplay(groups,request.count,target,
-                                                    {item.source_id:item for item in request.sources})
+        selected,duration,narrative = plan_gameplay(groups, scene_budget, target, source_prefs,
+                                                    balance_mode=balance_mode, card_seconds=card_seconds)
+        balance_summary = narrative.get('source_balance')
     else:
-        selected,duration = select(groups,request.count,target)
+        selected,duration = select(groups, scene_budget, target, balance_mode=balance_mode, card_seconds=card_seconds)
+        balance_summary = build_balance_report(groups, selected, max(5.0, target - card_seconds), source_prefs, balance_mode)
     result = {'candidates':selected, 'analysis':'gameplay_narrative' if narrative is not None else 'source_aware_compilation',
-              'selection_summary':f'Selected {duration:.1f}s for a {target:g}s target from {len({c["source_id"] for c in selected})} sources.',
-              'target_duration':target,'planned_duration':round(duration,3),
-              'duration_shortfall':duration<target*.95}
+              'selection_summary':f'Selected {duration:.1f}s for a {target:g}s target from {len({c["source_id"] for c in selected})} sources ({balance_mode}).',
+              'target_duration':target,'planned_duration':round(duration + card_seconds,3),
+              'source_balance':balance_summary,'source_balance_mode':balance_mode,
+              'duration_shortfall':(duration + card_seconds)<target*.95}
     if narrative is not None:
         result['narrative_plan'] = narrative
     if result['duration_shortfall']:
@@ -593,6 +605,48 @@ def process(claim,assets=None,*,remote=False):
         compilation_ranges = []
         hook_bindings=dict(job['result'].get('timeline_hook_bindings') or {})
         used_gameplay_hooks = set()
+        isolate_clips = (request.mode == 'shorts' and not preview and len(scenes) > 1)
+        batch_mode = (len(scenes) > 1 and not preview)
+        clip_tasks = dict(job['result'].get('clip_tasks') or {})
+        prior_outputs_by_name = {
+            o['name']: o for o in (job['result'].get('outputs') or [])
+            if isinstance(o, dict) and o.get('name')
+        }
+        failed_clips = []
+        retrieved_count = 0
+        rendered_count = 0
+        validated_count = 0
+
+        # Cost-based retrieval planning for multi-clip remote sources (coalesces dense sequential intervals).
+        block_by_member = {}
+        downloaded_blocks = {}
+        if not compiling and not preview and len(scenes) >= 2:
+            from .retrieval_planner import extract_local_interval, plan_retrieval
+            intervals = [
+                (s.candidate['source_offset'] + s.candidate['start_seconds'],
+                 s.candidate['source_offset'] + s.candidate['end_seconds'])
+                for s in scenes
+            ]
+            rplan = plan_retrieval(
+                source, end, intervals,
+                is_local=media.local_source(source) is not None,
+                resolution=resolution,
+            )
+            update(result={'retrieval_plan': {k: v for k, v in rplan.items() if k != 'blocks'},
+                           'planned_outputs': len(scenes)})
+            if rplan['strategy'] in ('coalesced_blocks', 'full_bounded_acquisition'):
+                for block in rplan['blocks']:
+                    for member_idx in block['member_indices']:
+                        block_by_member[member_idx] = block
+        elif not preview:
+            update(result={'planned_outputs': len(scenes)})
+
+        if batch_mode:
+            prior_done = sum(1 for t in clip_tasks.values() if t.get('status') in ('completed', 'reused'))
+            progress.begin_batch('retrieval', len(scenes), 'clips', completed=prior_done)
+            progress.begin_batch('rendering', len(scenes), 'clips', completed=prior_done)
+            progress.begin_batch('validation', len(scenes), 'clips', completed=prior_done)
+
         for i,scene in enumerate(scenes):
             candidate,clip_request=scene.candidate,scene.request
             automatic_hook,sounds,transition_seconds=scene.automatic_hook,scene.sounds,scene.fade_seconds
@@ -601,192 +655,318 @@ def process(claim,assets=None,*,remote=False):
             clip_transcript = transcript
             clip_source = source
             offset = candidate['source_offset']
-            if compiling:
-                from .compilation import append_transcript
-                key = candidate['source_id']
-                clip_source = sources[key]['source']
-                clip_request.language = sources[key]['language']
-                resolution = sources[key]['resolution']
-                offset = candidate['source_offset']
-                if not request.gameplay_only and key!=last_source:
-                    source_transcript = json.loads((root/key/'transcript.json').read_text(encoding='utf-8'))
-                    last_source = key
-                if not request.gameplay_only:
-                    clip_transcript = source_transcript
-            if request.gameplay_only:
-                clip_metadata=sources[key]['metadata'] if compiling else metadata
-                speech_request=clip_request if scene.caption_cues is None else clip_request.model_copy(update={'captions':False})
-                clip_transcript=gameplay_clip_transcript(clip_source,speech_request,root,clip_metadata,resolution,progress,candidate,offset,i+1)
-                if not compiling:
+            clip_reused = False
+            try:
+                if compiling:
                     from .compilation import append_transcript
-                    append_transcript(transcript,clip_transcript,candidate['start_seconds'],candidate['end_seconds'],candidate['start_seconds'])
-            if compiling:
-                length = candidate['end_seconds']-candidate['start_seconds']
-                scene_start = scene.start_ms / 1000
-                append_transcript(transcript,clip_transcript,candidate['start_seconds'],candidate['end_seconds'],scene_start)
-                compilation_ranges.append({**candidate,'start_seconds':scene_start,'end_seconds':scene_start+length})
-            hook_candidates=None
-            if automatic_hook:
-                from .hooks import normalize_hook, suggest, suggest_gameplay
-                progress.begin('hooks','ANALYZING',message=f'Clip {i+1}/{len(candidates)}',operation=operation)
-                evidence=' '.join(s['text'] for s in clip_transcript['segments'] if s['end']>candidate['start_seconds'] and s['start']<candidate['end_seconds'])
-                language=request.metadata_language or (request.language if request.gameplay_only else clip_transcript['language']) or 'en'
-                basis=[candidate.get('visual_review'), candidate.get('source_frame_times')] if request.gameplay_only else evidence
-                hook_version = 3 if request.gameplay_only else 2
-                hook_key=render_timeline.fingerprint([hook_version,automatic_hook,basis,language,request.llm_model,metadata['title'],
-                    candidate['start_seconds'],candidate['end_seconds'],candidate['source_offset']])
-                hook_checkpoint=root/f'hook-{hook_key}.json'
-                binding=hook_bindings.get(automatic_hook)
-                if binding and binding['key']==hook_key:
-                    hook_candidates=binding['decision']
-                elif hook_checkpoint.is_file():
-                    hook_candidates=json.loads(hook_checkpoint.read_text(encoding='utf-8'))
-                else:
-                    from .inference import installed_model_digest
-                    model=request.llm_model or config.MODEL
-                    digest=installed_model_digest(progress,model) if not request.gameplay_only and evidence and request.max_text_model_calls else None
-                    shared=stage_cache.cache_path('hooks',[hook_version,basis,language,metadata['title'],digest,
-                        candidate['start_seconds'],candidate['end_seconds'],candidate['source_offset']]) if request.gameplay_only or digest else None
-                    hook_candidates=stage_cache.read_json(shared)
-                    if hook_candidates is None:
-                        hook_candidates=(suggest_gameplay(candidate,language) if request.gameplay_only else
-                                         suggest(evidence,language,request.llm_model,metadata['title']))
-                        if request.gameplay_only or hook_candidates['method']=='ollama':
-                            stage_cache.save_json(shared,hook_candidates)
-                    else:
-                        progress.reused('hooks')
-                    write_json_atomic(hook_checkpoint,hook_candidates,ensure_ascii=True)
-                if not binding or binding['key']!=hook_key:
-                    hook_bindings[automatic_hook]={'key':hook_key,'decision':hook_candidates}
-                    update(result={'timeline_hook_bindings':hook_bindings})
-                suggestions=hook_candidates['candidates']
+                    key = candidate['source_id']
+                    clip_source = sources[key]['source']
+                    clip_request.language = sources[key]['language']
+                    resolution = sources[key]['resolution']
+                    offset = candidate['source_offset']
+                    if not request.gameplay_only and key!=last_source:
+                        source_transcript = json.loads((root/key/'transcript.json').read_text(encoding='utf-8'))
+                        last_source = key
+                    if not request.gameplay_only:
+                        clip_transcript = source_transcript
                 if request.gameplay_only:
-                    suggestions = [option for option in suggestions if normalize_hook(option['text']) not in used_gameplay_hooks]
-                clip_request.hook=suggestions[0]['text'] if suggestions else ''
-                if request.gameplay_only and clip_request.hook:
-                    used_gameplay_hooks.add(normalize_hook(clip_request.hook))
-                progress.done(message=hook_candidates['method'])
-            duration=candidate['end_seconds']-candidate['start_seconds']
-            output=root/(f'proxy-clip-{i+1}.mp4' if preview else f'clip-{i+1}{output_suffix}.mp4')
-            clip=root/f'selected-{i+1}{output_suffix}.mp4'
-            identity=stage_cache.source_identity(clip_source)
-            source_key=render_timeline.fingerprint([2,identity or [jid,clip_source],offset+candidate['start_seconds'],
-                                                    offset+candidate['end_seconds'],resolution,request.output_height,compiling])
-            clip_checkpoint=clip.with_suffix('.json')
-            cached_clip=stage_cache.cache_path('selected',source_key,'.mp4')
-            source_binding=stage_cache.read_json(clip_checkpoint)
-            valid_clip=(clip.is_file() and isinstance(source_binding,dict) and source_binding.get('key')==source_key
-                        and source_binding.get('file')==stage_cache.file_identity(clip))
-            speech=[item for item in clip_transcript['segments'] if item['end']>candidate['start_seconds'] and item['start']<candidate['end_seconds']]
-            from .assets import timeline_asset_identities
-            asset_versions=timeline_asset_identities(clip_request,background,scene.effects,assets)
-            render_key=render_timeline.fingerprint([3,source_key,clip_request.model_dump(),[sound.model_dump() for sound in sounds],
-                                                    force_audio,transition_seconds,[effect.model_dump() for effect in scene.effects],
-                                                    scene.caption_cues,preview,speech,asset_versions,os.environ.get('FFMPEG_ENCODER')])
-            progress.begin('retrieval','RENDERING',message=f'Clip {i+1}/{len(candidates)}',operation=operation)
-            if not valid_clip:
-                clip.unlink(missing_ok=True)
-                previous_clip=root/f'selected-{i+1}{previous_suffix}.mp4' if previous_suffix is not None else None
-                previous_binding=stage_cache.read_json(previous_clip.with_suffix('.json')) if previous_clip else None
-                if (previous_clip and previous_clip.is_file() and isinstance(previous_binding,dict)
-                        and previous_binding.get('key')==source_key
-                        and previous_binding.get('file')==stage_cache.file_identity(previous_clip)
-                        and stage_cache.restore_file(previous_clip,clip)):
-                    progress.reused('selected_media')
-                elif stage_cache.restore_file(cached_clip,clip):
-                    progress.reused('selected_media')
-                elif compiling:
-                    local = media.local_source(clip_source)
-                    if local:
-                        media.normalize_compilation(local,clip,duration,request.output_height,progress.tick,
-                                                    start=offset+candidate['start_seconds'],input_height=resolution)
+                    clip_metadata=sources[key]['metadata'] if compiling else metadata
+                    speech_request=clip_request if scene.caption_cues is None else clip_request.model_copy(update={'captions':False})
+                    clip_transcript=gameplay_clip_transcript(clip_source,speech_request,root,clip_metadata,resolution,progress,candidate,offset,i+1)
+                    if not compiling:
+                        from .compilation import append_transcript
+                        append_transcript(transcript,clip_transcript,candidate['start_seconds'],candidate['end_seconds'],candidate['start_seconds'])
+                if compiling:
+                    length = candidate['end_seconds']-candidate['start_seconds']
+                    scene_start = scene.start_ms / 1000
+                    append_transcript(transcript,clip_transcript,candidate['start_seconds'],candidate['end_seconds'],scene_start)
+                    compilation_ranges.append({**candidate,'start_seconds':scene_start,'end_seconds':scene_start+length})
+                hook_candidates=None
+                if automatic_hook:
+                    from .hooks import normalize_hook, suggest, suggest_gameplay
+                    progress.begin('hooks','ANALYZING',message=f'Clip {i+1}/{len(candidates)}',operation=operation)
+                    evidence=' '.join(s['text'] for s in clip_transcript['segments'] if s['end']>candidate['start_seconds'] and s['start']<candidate['end_seconds'])
+                    language=request.metadata_language or (request.language if request.gameplay_only else clip_transcript['language']) or 'en'
+                    basis=[candidate.get('visual_review'), candidate.get('source_frame_times')] if request.gameplay_only else evidence
+                    hook_version = 3 if request.gameplay_only else 2
+                    hook_key=render_timeline.fingerprint([hook_version,automatic_hook,basis,language,request.llm_model,metadata['title'],
+                        candidate['start_seconds'],candidate['end_seconds'],candidate['source_offset']])
+                    hook_checkpoint=root/f'hook-{hook_key}.json'
+                    binding=hook_bindings.get(automatic_hook)
+                    if binding and binding['key']==hook_key:
+                        hook_candidates=binding['decision']
+                    elif hook_checkpoint.is_file():
+                        hook_candidates=json.loads(hook_checkpoint.read_text(encoding='utf-8'))
                     else:
-                        temporary = clip.with_suffix('.input.mp4')
-                        try:
-                            media.download(clip_source,temporary,offset+candidate['start_seconds'],offset+candidate['end_seconds'],resolution,False,progress.tick)
-                            media.normalize_compilation(temporary,clip,duration,request.output_height,progress.tick)
-                        finally:
-                            temporary.unlink(missing_ok=True)
+                        from .inference import installed_model_digest
+                        model=request.llm_model or config.MODEL
+                        digest=installed_model_digest(progress,model) if not request.gameplay_only and evidence and request.max_text_model_calls else None
+                        shared=stage_cache.cache_path('hooks',[hook_version,basis,language,metadata['title'],digest,
+                            candidate['start_seconds'],candidate['end_seconds'],candidate['source_offset']]) if request.gameplay_only or digest else None
+                        hook_candidates=stage_cache.read_json(shared)
+                        if hook_candidates is None:
+                            hook_candidates=(suggest_gameplay(candidate,language) if request.gameplay_only else
+                                             suggest(evidence,language,request.llm_model,metadata['title']))
+                            if request.gameplay_only or hook_candidates['method']=='ollama':
+                                stage_cache.save_json(shared,hook_candidates)
+                        else:
+                            progress.reused('hooks')
+                        write_json_atomic(hook_checkpoint,hook_candidates,ensure_ascii=True)
+                    if not binding or binding['key']!=hook_key:
+                        hook_bindings[automatic_hook]={'key':hook_key,'decision':hook_candidates}
+                        update(result={'timeline_hook_bindings':hook_bindings})
+                    suggestions=hook_candidates['candidates']
+                    if request.gameplay_only:
+                        suggestions = [option for option in suggestions if normalize_hook(option['text']) not in used_gameplay_hooks]
+                    clip_request.hook=suggestions[0]['text'] if suggestions else ''
+                    if request.gameplay_only and clip_request.hook:
+                        used_gameplay_hooks.add(normalize_hook(clip_request.hook))
+                    progress.done(message=hook_candidates['method'])
+                duration=candidate['end_seconds']-candidate['start_seconds']
+                output=root/(f'proxy-clip-{i+1}.mp4' if preview else f'clip-{i+1}{output_suffix}.mp4')
+                clip=root/f'selected-{i+1}{output_suffix}.mp4'
+                identity=stage_cache.source_identity(clip_source)
+                source_key=render_timeline.fingerprint([2,identity or [jid,clip_source],offset+candidate['start_seconds'],
+                                                        offset+candidate['end_seconds'],resolution,request.output_height,compiling])
+                clip_checkpoint=clip.with_suffix('.json')
+                cached_clip=stage_cache.cache_path('selected',source_key,'.mp4')
+                source_binding=stage_cache.read_json(clip_checkpoint)
+                valid_clip=(clip.is_file() and isinstance(source_binding,dict) and source_binding.get('key')==source_key
+                            and source_binding.get('file')==stage_cache.file_identity(clip))
+                speech=[item for item in clip_transcript['segments'] if item['end']>candidate['start_seconds'] and item['start']<candidate['end_seconds']]
+                from .assets import timeline_asset_identities
+                asset_versions=timeline_asset_identities(clip_request,background,scene.effects,assets)
+                render_key=render_timeline.fingerprint([3,source_key,clip_request.model_dump(),[sound.model_dump() for sound in sounds],
+                                                        force_audio,transition_seconds,[effect.model_dump() for effect in scene.effects],
+                                                        scene.caption_cues,preview,speech,asset_versions,os.environ.get('FFMPEG_ENCODER')])
+                progress.begin('retrieval','RENDERING',message=f'Clip {i+1}/{len(candidates)}',operation=operation)
+                if not valid_clip:
+                    clip.unlink(missing_ok=True)
+                    previous_clip=root/f'selected-{i+1}{previous_suffix}.mp4' if previous_suffix is not None else None
+                    previous_binding=stage_cache.read_json(previous_clip.with_suffix('.json')) if previous_clip else None
+                    if (previous_clip and previous_clip.is_file() and isinstance(previous_binding,dict)
+                            and previous_binding.get('key')==source_key
+                            and previous_binding.get('file')==stage_cache.file_identity(previous_clip)
+                            and stage_cache.restore_file(previous_clip,clip)):
+                        progress.reused('selected_media')
+                    elif stage_cache.restore_file(cached_clip,clip):
+                        progress.reused('selected_media')
+                    elif compiling:
+                        local = media.local_source(clip_source)
+                        if local:
+                            media.normalize_compilation(local,clip,duration,request.output_height,progress.tick,
+                                                        start=offset+candidate['start_seconds'],input_height=resolution)
+                        else:
+                            temporary = clip.with_suffix('.input.mp4')
+                            try:
+                                media.download(clip_source,temporary,offset+candidate['start_seconds'],offset+candidate['end_seconds'],resolution,False,progress.tick)
+                                media.normalize_compilation(temporary,clip,duration,request.output_height,progress.tick)
+                            finally:
+                                temporary.unlink(missing_ok=True)
+                    elif i in block_by_member:
+                        block = block_by_member[i]
+                        bid = block['block_id']
+                        block_path = root / f'retrieval-{bid}.mp4'
+                        if bid not in downloaded_blocks:
+                            if not block_path.is_file():
+                                try:
+                                    media.download(clip_source, block_path, block['start'], block['end'], resolution, False, progress.tick)
+                                    downloaded_blocks[bid] = block_path
+                                except Exception:
+                                    downloaded_blocks[bid] = None
+                            else:
+                                downloaded_blocks[bid] = block_path
+                        if downloaded_blocks.get(bid) is not None:
+                            extract_local_interval(downloaded_blocks[bid], block['start'],
+                                                   offset+candidate['start_seconds'], offset+candidate['end_seconds'],
+                                                   clip, media.ffmpeg(), media.run, progress.tick)
+                            progress.reused('coalesced_block')
+                        else:
+                            media.download(clip_source,clip,offset+candidate['start_seconds'],offset+candidate['end_seconds'],resolution,False,progress.tick)
+                    else:
+                        media.download(clip_source,clip,offset+candidate['start_seconds'],offset+candidate['end_seconds'],resolution,False,progress.tick)
+                    write_json_atomic(clip_checkpoint,{'key':source_key,'file':stage_cache.file_identity(clip)})
+                    stage_cache.save_file(cached_clip,clip)
                 else:
-                    media.download(clip_source,clip,offset+candidate['start_seconds'],offset+candidate['end_seconds'],resolution,False,progress.tick)
-                write_json_atomic(clip_checkpoint,{'key':source_key,'file':stage_cache.file_identity(clip)})
-                stage_cache.save_file(cached_clip,clip)
-            else:
-                progress.reused('selected_media')
-            raw_sources[output.name]=clip;progress.done()
-            def render_stage(key,**details):
-                if progress.active in ('rendering','captions_audio'):progress.done()
-                progress.begin(key,'RENDERING',duration if key=='rendering' else None,'seconds' if key=='rendering' else None,
-                               f'Clip {i+1}/{len(candidates)}',operation=operation,**details)
-            cache_render=stage_cache.cache_path('render',render_key,'.mp4')
-            report_path=output.with_suffix('.validation.json')
-            current_report=stage_cache.read_json(report_path)
-            if output.is_file() and (not current_report or current_report.get('timeline_render_key')!=render_key):
-                output.unlink()
-            if not output.is_file():
-                prior_render=root/f'clip-{i+1}{previous_suffix}.mp4' if previous_suffix is not None and not preview else None
-                source_render=cache_render
-                if prior_render:
-                    prior_report=stage_cache.read_json(prior_render.with_suffix('.validation.json'))
-                    if prior_render.is_file() and prior_report and prior_report.get('timeline_render_key')==render_key:
-                        source_render=prior_render
-                source_report=source_render.with_suffix('.validation.json' if source_render==prior_render else '.json')
-                if stage_cache.restore_file(source_report,report_path) and stage_cache.restore_file(source_render,output):
-                    for suffix in ('.ass','.srt'):
-                        output.with_suffix(suffix).unlink(missing_ok=True)
-                        stage_cache.restore_file(source_render.with_suffix(suffix),output.with_suffix(suffix))
-                    output.with_suffix('.jpg').unlink(missing_ok=True)
-            if output.is_file():
-                try:
-                    checkpoint=json.loads(output.with_suffix('.validation.json').read_text(encoding='utf-8'))
-                    if checkpoint.get('timeline_render_key')!=render_key:
-                        raise ValueError('Timeline render inputs changed')
-                    refreshed=media.verify_checkpoint(output,checkpoint,clip_request,preview=preview)
-                    if refreshed is not checkpoint:
-                        write_json_atomic(output.with_suffix('.validation.json'),refreshed)
-                    progress.done('captions_audio','skipped','Reused validated render');progress.done('rendering',message='Reused validated render')
-                    progress.reused('scene_render')
-                    progress.begin('validation','RENDERING',operation=operation)
-                except Exception:output.unlink()
-            if not output.is_file():
-                for suffix in ('.jpg','.translated.json','.ass','.srt','.voice.json'):
-                    output.with_suffix(suffix).unlink(missing_ok=True)
-                media.render(clip,output,clip_transcript,candidate['start_seconds'],candidate['end_seconds'],
-                             clip_request,background,progress.tick,stage=render_stage,
-                             music_path=assets.get('music') if assets is not None else None,
-                             logo_path=assets.get('logos') if assets is not None else None,
-                             timeline_sounds=sounds,force_audio=force_audio,transition_seconds=transition_seconds,
-                             timeline_effects=scene.effects,asset_paths=assets,caption_cues=scene.caption_cues,preview=preview)
-                if report_path.is_file():
-                    report=json.loads(report_path.read_text(encoding='utf-8'))
-                    write_json_atomic(report_path,{**report,'timeline_render_key':render_key})
-                    stage_cache.save_file(cache_render,output)
-                    if cache_render.is_file():
-                        stage_cache.save_json(cache_render.with_suffix('.json'),{**report,'timeline_render_key':render_key})
+                    progress.reused('selected_media')
+                raw_sources[output.name]=clip;progress.done()
+                retrieved_count += 1
+                if batch_mode:
+                    progress.update_batch('retrieval', retrieved_count, len(failed_clips), f'Clip {i+1}/{len(scenes)}')
+                def render_stage(key,**details):
+                    if progress.active in ('rendering','captions_audio'):progress.done()
+                    progress.begin(key,'RENDERING',duration if key=='rendering' else None,'seconds' if key=='rendering' else None,
+                                   f'Clip {i+1}/{len(candidates)}',operation=operation,**details)
+                cache_render=stage_cache.cache_path('render',render_key,'.mp4')
+                report_path=output.with_suffix('.validation.json')
+                current_report=stage_cache.read_json(report_path)
+                if output.is_file() and (not current_report or current_report.get('timeline_render_key')!=render_key):
+                    output.unlink()
+                if not output.is_file():
+                    prior_render=root/f'clip-{i+1}{previous_suffix}.mp4' if previous_suffix is not None and not preview else None
+                    source_render=cache_render
+                    if prior_render:
+                        prior_report=stage_cache.read_json(prior_render.with_suffix('.validation.json'))
+                        if prior_render.is_file() and prior_report and prior_report.get('timeline_render_key')==render_key:
+                            source_render=prior_render
+                    source_report=source_render.with_suffix('.validation.json' if source_render==prior_render else '.json')
+                    if stage_cache.restore_file(source_report,report_path) and stage_cache.restore_file(source_render,output):
                         for suffix in ('.ass','.srt'):
-                            if output.with_suffix(suffix).is_file():
-                                stage_cache.save_file(cache_render.with_suffix(suffix),output.with_suffix(suffix))
-            progress.done('validation')
-            validation=json.loads(output.with_suffix('.validation.json').read_text()) if output.with_suffix('.validation.json').is_file() else {}
-            if preview:
-                outputs.append({'name':output.name,'duration':validation.get('duration',duration)})
-                continue
-            thumbnail=output.with_suffix('.jpg')
-            from .thumbnails import create as make_thumbnail
-            progress.begin('thumbnail','RENDERING',operation=operation)
-            thumbnail_report=make_thumbnail(output,thumbnail,tick=progress.tick) if not thumbnail.is_file() else {'method':'reused_existing_frame'}
-            progress.done()
-            outputs.append({'name':output.name,'title':candidate['title'],'approved':False,'duration':validation.get('duration',duration),'edit_duration':duration,'thumbnail':{'name':thumbnail.name,**thumbnail_report},'validation':validation})
-            if clip_request.captions and output.with_suffix('.ass').is_file():
-                outputs[-1]['caption_artifact']=output.with_suffix('.ass').name
-            if clip_request.cta_text:
-                outputs[-1]['cta']=clip_request.cta_text
-            retained=save_edit_transcript(root,f'edit-clip-{i+1}{output_suffix}.json',clip_transcript,candidate['start_seconds'],candidate['end_seconds'])
-            if retained:
-                outputs[-1]['edit_transcript']=retained
-            digest=validation.get('media_fingerprint',{}).get('sha256') or media.media_fingerprint(output)['sha256']
-            outputs[-1].update(render_id=f'{jid}:{i+1}',render_version=generation,output_hash=digest,hook=clip_request.hook,hook_candidates=hook_candidates,series={'id':jid,'title':candidate.get('series_title',candidate['title']),'part':candidate['part'],'parts':candidate['parts'],'previous_part':candidate['part']-1 if candidate['part']>1 else None,'next_part':candidate['part']+1 if candidate['part']<candidate['parts'] else None} if candidate.get('part') else None)
-            update(result={'outputs':outputs,'clips_completed':i+1,'clips_total':len(candidates)})
+                            output.with_suffix(suffix).unlink(missing_ok=True)
+                            stage_cache.restore_file(source_render.with_suffix(suffix),output.with_suffix(suffix))
+                        output.with_suffix('.jpg').unlink(missing_ok=True)
+                if output.is_file():
+                    try:
+                        checkpoint=json.loads(output.with_suffix('.validation.json').read_text(encoding='utf-8'))
+                        if checkpoint.get('timeline_render_key')!=render_key:
+                            raise ValueError('Timeline render inputs changed')
+                        refreshed=media.verify_checkpoint(output,checkpoint,clip_request,preview=preview)
+                        if refreshed is not checkpoint:
+                            write_json_atomic(output.with_suffix('.validation.json'),refreshed)
+                        progress.done('captions_audio','skipped','Reused validated render');progress.done('rendering',message='Reused validated render')
+                        progress.reused('scene_render')
+                        clip_reused = True
+                        progress.begin('validation','RENDERING',operation=operation)
+                    except Exception:output.unlink()
+                if not output.is_file():
+                    for suffix in ('.jpg','.translated.json','.ass','.srt','.voice.json'):
+                        output.with_suffix(suffix).unlink(missing_ok=True)
+                    media.render(clip,output,clip_transcript,candidate['start_seconds'],candidate['end_seconds'],
+                                 clip_request,background,progress.tick,stage=render_stage,
+                                 music_path=assets.get('music') if assets is not None else None,
+                                 logo_path=assets.get('logos') if assets is not None else None,
+                                 timeline_sounds=sounds,force_audio=force_audio,transition_seconds=transition_seconds,
+                                 timeline_effects=scene.effects,asset_paths=assets,caption_cues=scene.caption_cues,preview=preview)
+                    if report_path.is_file():
+                        report=json.loads(report_path.read_text(encoding='utf-8'))
+                        write_json_atomic(report_path,{**report,'timeline_render_key':render_key})
+                        stage_cache.save_file(cache_render,output)
+                        if cache_render.is_file():
+                            stage_cache.save_json(cache_render.with_suffix('.json'),{**report,'timeline_render_key':render_key})
+                            for suffix in ('.ass','.srt'):
+                                if output.with_suffix(suffix).is_file():
+                                    stage_cache.save_file(cache_render.with_suffix(suffix),output.with_suffix(suffix))
+                progress.done('validation')
+                rendered_count += 1
+                validated_count += 1
+                if batch_mode:
+                    progress.update_batch('rendering', rendered_count, len(failed_clips), f'Clip {i+1}/{len(scenes)}')
+                    progress.update_batch('validation', validated_count, len(failed_clips), f'Clip {i+1}/{len(scenes)}')
+                validation=json.loads(output.with_suffix('.validation.json').read_text()) if output.with_suffix('.validation.json').is_file() else {}
+                if preview:
+                    outputs.append({'name':output.name,'duration':validation.get('duration',duration)})
+                    continue
+                thumbnail=output.with_suffix('.jpg')
+                from .thumbnails import create as make_thumbnail
+                progress.begin('thumbnail','RENDERING',operation=operation)
+                thumbnail_report=make_thumbnail(output,thumbnail,tick=progress.tick) if not thumbnail.is_file() else {'method':'reused_existing_frame'}
+                progress.done()
+                outputs.append({'name':output.name,'title':candidate['title'],'approved':False,'duration':validation.get('duration',duration),'edit_duration':duration,'thumbnail':{'name':thumbnail.name,**thumbnail_report},'validation':validation})
+                if clip_request.captions and output.with_suffix('.ass').is_file():
+                    outputs[-1]['caption_artifact']=output.with_suffix('.ass').name
+                if clip_request.cta_text:
+                    outputs[-1]['cta']=clip_request.cta_text
+                retained=save_edit_transcript(root,f'edit-clip-{i+1}{output_suffix}.json',clip_transcript,candidate['start_seconds'],candidate['end_seconds'])
+                if retained:
+                    outputs[-1]['edit_transcript']=retained
+                digest=validation.get('media_fingerprint',{}).get('sha256') or media.media_fingerprint(output)['sha256']
+                outputs[-1].update(render_id=f'{jid}:{i+1}',render_version=generation,output_hash=digest,hook=clip_request.hook,hook_candidates=hook_candidates,series={'id':jid,'title':candidate.get('series_title',candidate['title']),'part':candidate['part'],'parts':candidate['parts'],'previous_part':candidate['part']-1 if candidate['part']>1 else None,'next_part':candidate['part']+1 if candidate['part']<candidate['parts'] else None} if candidate.get('part') else None)
+                clip_tasks[str(i)] = {
+                    'index': i, 'clip': i + 1, 'status': 'reused' if clip_reused else 'completed',
+                    'source_id': progress.source_id,
+                    'interval': [round(offset + candidate['start_seconds'], 3), round(offset + candidate['end_seconds'], 3)],
+                    'output_name': output.name, 'output_hash': digest,
+                }
+                # Preserve any already-validated outputs from prior partial attempts when reporting live outputs.
+                merged_outputs = list(outputs)
+                seen_names = {o['name'] for o in merged_outputs}
+                for prior_name, prior_item in prior_outputs_by_name.items():
+                    if prior_name not in seen_names and (root / prior_name).is_file():
+                        merged_outputs.append(prior_item)
+                update(result={
+                    'outputs': merged_outputs,
+                    'clips_completed': max(len(merged_outputs), validated_count),
+                    'clips_total': len(candidates),
+                    'planned_outputs': len(candidates),
+                    'validated_outputs': max(len(merged_outputs), validated_count),
+                    'failed_outputs': len(failed_clips),
+                    'remaining_outputs': max(0, len(candidates) - max(len(merged_outputs), validated_count) - len(failed_clips)),
+                    'clip_tasks': clip_tasks,
+                })
+            except InterruptedError:
+                raise
+            except Exception as clip_error:
+                from .diagnostics import SYSTEMIC_CODES, classify_exception
+                info = classify_exception(clip_error, progress.active or 'rendering')
+                if not isolate_clips or isinstance(clip_error, NeedsReview) or info['code'] in SYSTEMIC_CODES:
+                    raise
+                progress.done(status='failed', message=info['message'], error_code=info['code'])
+                failed_entry = {
+                    'index': i, 'clip': i + 1, 'status': 'failed',
+                    'source_id': progress.source_id,
+                    'interval': [round(offset + candidate['start_seconds'], 3), round(offset + candidate['end_seconds'], 3)],
+                    'error_code': info['code'], 'confidence': info['confidence'],
+                    'message': info['message'], 'action': info['action'],
+                    'retryable': info['retryable'],
+                }
+                if info.get('diagnostic'):
+                    failed_entry['diagnostic'] = info['diagnostic']
+                clip_tasks[str(i)] = failed_entry
+                failed_clips.append(failed_entry)
+                if batch_mode:
+                    progress.update_batch('retrieval', retrieved_count, len(failed_clips))
+                    progress.update_batch('rendering', rendered_count, len(failed_clips))
+                    progress.update_batch('validation', validated_count, len(failed_clips))
+                update(result={
+                    'outputs': outputs,
+                    'clips_completed': len(outputs),
+                    'clips_total': len(candidates),
+                    'planned_outputs': len(candidates),
+                    'validated_outputs': len(outputs),
+                    'failed_outputs': len(failed_clips),
+                    'remaining_outputs': max(0, len(candidates) - len(outputs) - len(failed_clips)),
+                    'failed_clips': failed_clips,
+                    'clip_tasks': clip_tasks,
+                    'partial_completion': len(outputs) > 0,
+                })
+        # Clean up temporary coalesced retrieval blocks once all clips are sliced.
+        for block_file in downloaded_blocks.values():
+            if block_file is not None:
+                block_file.unlink(missing_ok=True)
+        if batch_mode:
+            progress.finish_batch('retrieval', retrieved_count, len(failed_clips))
+            progress.finish_batch('rendering', rendered_count, len(failed_clips))
+            progress.finish_batch('validation', validated_count, len(failed_clips))
+        if failed_clips:
+            failed_nums = ', '.join(f"#{f['clip']} ({f['interval'][0]:.1f}-{f['interval'][1]:.1f}s)" for f in failed_clips[:6])
+            summary_msg = (
+                f"{len(outputs)}/{len(scenes)} clips validated and preserved; "
+                f"{len(failed_clips)} clip(s) failed ({failed_nums}). "
+                f"Retry individual failed clips or retry the job without repeating completed clips."
+            )
+            failure_payload = {
+                'code': 'PARTIAL_CLIP_FAILURE' if outputs else failed_clips[0]['error_code'],
+                'stage': 'rendering',
+                'message': summary_msg[:500],
+                'retryable': any(f.get('retryable') for f in failed_clips),
+                'failed_clips': failed_clips,
+            }
+            update('BLOCKED', error=summary_msg[:500], result={
+                'outputs': outputs,
+                'clip_tasks': clip_tasks,
+                'failed_clips': failed_clips,
+                'partial_completion': len(outputs) > 0,
+                'planned_outputs': len(scenes),
+                'validated_outputs': len(outputs),
+                'failed_outputs': len(failed_clips),
+                'remaining_outputs': len(failed_clips),
+                'failure': failure_payload,
+                'retry_clip_indices': None,
+            })
+            return
+        if not preview:
+            update(result={'partial_completion': False, 'failed_clips': [], 'failed_outputs': 0,
+                           'remaining_outputs': 0, 'retry_clip_indices': None})
         progress.source_id = None
         if not preview and (compiling or request.gameplay_only):
             transcript['segments'].sort(key=lambda segment:segment['start'])

@@ -18,7 +18,9 @@ STYLE_FIELDS = {
     'hook_font', 'hook_font_size', 'hook_color', 'hook_outline', 'hook_position', 'hook_x', 'hook_y',
     'hook_box', 'hook_box_opacity', 'hook_padding', 'hook_shadow', 'hook_wrap', 'hook_start', 'hook_duration',
     'hook_pinned', 'caption_style', 'caption_appearance', 'transition', 'audio_mode', 'music_asset',
-    'editing_intensity', 'logo_asset', 'intro', 'outro', 'chapter_titles', 'preset', 'cta_text', 'split_ratio',
+    'editing_intensity', 'logo_asset', 'logo_position', 'logo_size', 'logo_opacity', 'logo_margin',
+    'logo_animation', 'intro', 'outro', 'chapter_titles', 'preset', 'framing_strategy', 'content_profile',
+    'source_balance_mode', 'cta_text', 'split_ratio', 'metadata_preferences',
 }
 
 

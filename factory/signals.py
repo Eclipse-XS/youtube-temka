@@ -14,7 +14,12 @@ FRAME_BYTES = 64 * 36
 
 
 def gameplay_proposal_limit(request):
-    return request.gameplay_max_proposals or min(40, 4 * request.count)
+    if request.gameplay_max_proposals:
+        return request.gameplay_max_proposals
+    base = 4 * request.count
+    if request.workflow == 'compilation' and request.target_duration:
+        base = max(base, math.ceil(request.target_duration / max(10.0, request.minimum)) * 2)
+    return min(120, max(12, base))
 
 
 def scan(source, request, metadata, end, resolution, root, tick):
@@ -63,9 +68,23 @@ def scan(source, request, metadata, end, resolution, root, tick):
         scanned += length
         frames_sampled += len(motion)
         tick(completed,len(indices))
+    unanalyzed = []
+    if len(indices) < count:
+        covered_set = set(indices)
+        for idx in range(count):
+            if idx not in covered_set:
+                u_start = round(idx * WINDOW_SECONDS, 2)
+                u_end = round(min(duration, (idx + 1) * WINDOW_SECONDS), 2)
+                if unanalyzed and math.isclose(unanalyzed[-1][1], u_start, abs_tol=0.05):
+                    unanalyzed[-1][1] = u_end
+                else:
+                    unanalyzed.append([u_start, u_end])
     return events, scenes, {'scanned_seconds':round(scanned,2), 'source_seconds':round(duration,2),
-                            'windows':len(indices), 'fps':fps, 'frame_size':[64,36],
+                            'coverage_ratio':round(min(1.0, scanned / max(0.001, duration)), 4),
+                            'windows':len(indices), 'total_windows':count, 'fps':fps, 'frame_size':[64,36],
                             'frames_sampled':frames_sampled,'full_range':len(indices)==count,
+                            'signals_enabled':['global_motion','scene_boundaries','audio_onset'] + (['local_motion','black_frames'] if request.gameplay_only else []),
+                            'unanalyzed_regions':unanalyzed,
                             'black_intervals':black_intervals}
 
 
@@ -123,7 +142,7 @@ def gameplay_candidates(events, scenes, request, duration, title, coverage, sour
         index = bisect_right(black_starts, time) - 1
         return black_intervals[index] if index >= 0 and time < black_intervals[index][1] else None
 
-    strong, quiet = [], []
+    strong, quiet, audio_driven = [], [], []
     for at,motion,audio,local_change in events:
         if black_at(at):
             continue
@@ -137,14 +156,20 @@ def gameplay_candidates(events, scenes, request, duration, title, coverage, sour
         scene_cut=cut_at<len(scenes) and scenes[cut_at]<=at+.5
         local_base = sum(point[3] for point in neighbors) / max(1, round(4 * coverage['fps']))
         local_increase = max(0, local_change - local_base)
+        audio_base = sum(point[2] for point in neighbors if point[0] < at) / max(1, sum(1 for point in neighbors if point[0] < at))
+        audio_increase = max(0.0, audio - audio_base)
         if motion >= .025 and increase >= .015:
             kind = 'motion'
-            visible = min(35, 175 * increase)
+            visible = min(35, 175 * increase) + min(8, 60 * audio_increase)
         elif (not scene_cut and 0 < motion < .025 and local_change >= .04 and
               local_change >= motion * 3 and local_increase >= .018):
             kind = 'local_motion'
             visible = min(14, 110 * local_increase)
             following = [point[0] for point in neighbors if point[0] > at and point[3] >= local_change * .65]
+        elif not scene_cut and audio >= .045 and audio_increase >= .025:
+            kind = 'audio_reaction'
+            visible = min(22, 140 * audio_increase)
+            following = [point[0] for point in neighbors if point[0] > at and point[2] >= audio * .55]
         else:
             continue
         follow_through=min(15,len(following)*5)
@@ -162,17 +187,21 @@ def gameplay_candidates(events, scenes, request, duration, title, coverage, sour
             end = trailing_black[0]
         if end - start < request.minimum:
             continue
+        reason = ('Audio onset or vocal reaction spike suggests a moment for review.' if kind == 'audio_reaction'
+                  else 'Localized visual change suggests a low-motion moment for review.' if kind == 'local_motion'
+                  else 'Visual activity and temporal context suggest a moment for review.')
         record={'source_id':source_id,'start_seconds':start,'end_seconds':end,'event_seconds':at,
                 'context_interval':[start,at],'payoff_seconds':None,'category':'unknown_event',
                 'score':round(score,3),'heuristic_score':round(score,3),'semantic_score':None,
                 'proposal_kind':kind,'confidence':.35 if score>=12 and not scene_cut else .2,
                 'title':(title or 'Gameplay event')[:100],'language':'und',
-                'reason':'Visual activity and temporal context suggest a moment for review.',
+                'reason':reason,
                 'selection_method':'gameplay_signals','editorial_review_required':True,
                 'editorial_uncertainty':'sampled_signals',
                 'evidence':{'motion':round(motion,4),'motion_increase':round(increase,4),
                             'local_motion':round(local_change,4),'local_motion_increase':round(local_increase,4),
-                            'audio_onset':round(audio,4),'possible_cut':scene_cut,'follow_through_samples':following,
+                            'audio_onset':round(audio,4),'audio_increase':round(audio_increase,4),
+                            'possible_cut':scene_cut,'follow_through_samples':following,
                             'score_components':{'visual_change':round(visible,3),
                                                 'follow_through':follow_through,'visible_payoff':None,
                                                 'context_clarity':None,'visual_comprehensibility':None,
@@ -182,9 +211,15 @@ def gameplay_candidates(events, scenes, request, duration, title, coverage, sour
                 'source_frame_times':[round(min(end-.02,max(start,point))+request.start,3)
                                       for point in (at-1,at,max(following,default=at+1))],
                 'coverage':coverage,'analysis_model':None}
-        (quiet if kind == 'local_motion' else strong).append(record)
+        if kind == 'local_motion':
+            quiet.append(record)
+        elif kind == 'audio_reaction':
+            audio_driven.append(record)
+        else:
+            strong.append(record)
     strong.sort(key=lambda item:(-item['score'],item['event_seconds']))
     quiet.sort(key=lambda item:(-item['score'],item['event_seconds']))
+    audio_driven.sort(key=lambda item:(-item['score'],item['event_seconds']))
     chosen=[]
 
     def take(pool,limit):
@@ -196,9 +231,12 @@ def gameplay_candidates(events, scenes, request, duration, title, coverage, sour
                 continue
             chosen.append(item)
 
-    reserved=round(limit*request.gameplay_low_signal_fraction)
-    take(quiet, reserved)
+    reserved_quiet=round(limit*request.gameplay_low_signal_fraction)
+    reserved_audio=round(limit*min(.25, max(.15, request.gameplay_low_signal_fraction))) if audio_driven else 0
+    take(quiet, reserved_quiet)
+    take(audio_driven, len(chosen) + reserved_audio)
     take(strong, limit)
+    take(audio_driven, limit)
     take(quiet, limit)
     return sorted(chosen,key=lambda item:-item['score'])
 
