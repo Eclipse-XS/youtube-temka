@@ -910,7 +910,8 @@ def process(claim,assets=None,*,remote=False):
             code = 'INVALID_INPUT'
         else:
             code = 'STAGE_FAILED'
-        safe=(str(error) if isinstance(error,(ValueError,RuntimeError,TimeoutError))
+        from .diagnostics import MediaProcessError, sanitize
+        safe=sanitize(str(error) if isinstance(error,(ValueError,RuntimeError,TimeoutError))
               else f'{type(error).__name__} in {stage}; inspect configuration and retry')[:500]
         failure_stage='drive' if code=='DELIVERY_FAILED' else progress.active or stage
         failure={'code':code,'stage':failure_stage,'message':safe,'retryable':retryable}
@@ -919,6 +920,8 @@ def process(claim,assets=None,*,remote=False):
             failure_result['delivery_state']='FAILED'
         try:
             progress.done(status='failed',message=safe,error_code=code)
+            if isinstance(error, MediaProcessError):
+                failure_result['process_failure'] = error.diagnostic
             state = 'QUEUED' if retryable else 'BLOCKED' if code=='DELIVERY_FAILED' or isinstance(error,NeedsReview) else 'FAILED'
             update(state,error=safe,result=failure_result)
         except InterruptedError:pass

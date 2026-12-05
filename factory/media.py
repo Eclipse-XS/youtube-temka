@@ -1,6 +1,9 @@
 """Bounded ingest and rendering, using OpenShorts caption/encoder modules."""
 import hashlib
 import json
+import logging
+import re
+import uuid
 import os
 from pathlib import Path
 import queue
@@ -13,6 +16,7 @@ import textwrap
 from collections import deque
 from urllib.parse import urlsplit
 from . import config
+from .diagnostics import COMMAND_MARKER, MediaProcessError, classify, safe_command, sanitize
 from .resources import preflight
 from jsonfile import write_json_atomic
 
@@ -33,7 +37,7 @@ def ffmpeg():
     return imageio_ffmpeg.get_ffmpeg_exe()
 
 
-def run(args, tick=lambda *_:None, duration=None, timeout=7200, env=None, cwd=None):
+def run(args, tick=lambda *_:None, duration=None, timeout=7200, env=None, cwd=None, diagnostic_path=None):
     group={'creationflags':subprocess.CREATE_NEW_PROCESS_GROUP} if os.name=='nt' else {'start_new_session':True}
     process=subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding='utf-8',errors='replace',env=env,cwd=cwd,**group)
     # Backpressure bounds logs even if a child is noisy or progress persistence
@@ -57,6 +61,8 @@ def run(args, tick=lambda *_:None, duration=None, timeout=7200, env=None, cwd=No
     thread.start()
     started=time.monotonic()
     tail=deque(maxlen=12)
+    diagnostic={"command":safe_command(args),"child_commands":deque(maxlen=8)} if diagnostic_path else None
+    failure=None
     next_check=0.0
     next_quota_check=0.0
     progress=None
@@ -65,13 +71,19 @@ def run(args, tick=lambda *_:None, duration=None, timeout=7200, env=None, cwd=No
         while True:
             now=time.monotonic()
             if now-started > timeout:
+                if diagnostic is not None:
+                    raise MediaProcessError({**diagnostic, 'category':'DEADLINE_EXCEEDED', 'retryable':False})
                 raise MediaFailure('MEDIA_TIMEOUT', 'Media operation timed out; check the source connection or shorten the interval.', True)
             if now>=next_check:
                 if now>=next_quota_check:
                     preflight()
                     next_quota_check=now+3
-                elif config.RESERVE_BYTES and shutil.disk_usage(config.SCRATCH).free < config.RESERVE_BYTES:
-                    raise RuntimeError('Free-space reserve would be exceeded. Free disk space before retrying.')
+                elif config.RESERVE_BYTES:
+                    probe_dir=config.SCRATCH
+                    if not probe_dir.exists():
+                        probe_dir.mkdir(parents=True,exist_ok=True)
+                    if shutil.disk_usage(probe_dir).free < config.RESERVE_BYTES:
+                        raise RuntimeError('Free-space reserve would be exceeded. Free disk space before retrying.')
                 tick(progress,duration)
                 next_check=now+.5
             if eof:
@@ -85,6 +97,15 @@ def run(args, tick=lambda *_:None, duration=None, timeout=7200, env=None, cwd=No
             if line is None:
                 eof=True
                 continue
+            if diagnostic is not None:
+                line=sanitize(line)
+                if line.startswith(COMMAND_MARKER):
+                    try:
+                        command=json.loads(line[len(COMMAND_MARKER):])
+                        if isinstance(command,list):
+                            diagnostic['child_commands'].append(safe_command(command))
+                    except (ValueError,TypeError):
+                        pass
             tail.append(line)
             if line.startswith('out_time_us='):
                 try:
@@ -92,10 +113,12 @@ def run(args, tick=lambda *_:None, duration=None, timeout=7200, env=None, cwd=No
                 except ValueError:
                     pass
             elif 'Transcribing' in line and duration:
-                import re
                 measured=re.search(r'Transcribing.*?(\d+)%',line)
                 if measured:progress=min(100,int(measured[1]))/100*duration
         if process.returncode != 0:
+            if diagnostic is not None:
+                category,action,retryable=classify(''.join(tail))
+                raise MediaProcessError({**diagnostic,'category':category,'action':action,'retryable':retryable})
             # Do not return raw downloader logs: URLs may carry credentials.
             diagnostic=' '.join(tail).casefold()
             code='MEDIA_PROCESS_FAILED';retryable=False
@@ -118,6 +141,9 @@ def run(args, tick=lambda *_:None, duration=None, timeout=7200, env=None, cwd=No
             raise MediaFailure(code, f'Media process failed (exit {process.returncode}). {reason}. Checkpoints preserved.', retryable)
         if progress is not None:
             tick(progress,duration)
+    except MediaProcessError as error:
+        failure=error
+        raise
     finally:
         stopped.set()
         if process.poll() is None:
@@ -130,9 +156,22 @@ def run(args, tick=lambda *_:None, duration=None, timeout=7200, env=None, cwd=No
                 if process.poll() is None:process.kill()
             else:
                 os.killpg(process.pid,signal.SIGKILL)
-        process.wait()
+        code=process.wait()
         thread.join(timeout=2)
         if not thread.is_alive():process.stdout.close()
+        if diagnostic is not None:
+            diagnostic.update(child_commands=list(diagnostic['child_commands']),exit_code=code,
+                              elapsed_seconds=round(time.monotonic()-started,3),stderr_tail=''.join(tail)[-12000:])
+            match=re.search(r'ffmpeg exited with code\s+(-?\d+)',diagnostic['stderr_tail'],re.I)
+            if match:
+                diagnostic['ffmpeg_exit_code']=int(match.group(1))
+            if failure is not None:
+                failure.diagnostic.update(diagnostic)
+                logging.getLogger(__name__).error('Media child failure: %s',json.dumps(failure.diagnostic))
+            try:
+                write_json_atomic(diagnostic_path,failure.diagnostic if failure else diagnostic,ensure_ascii=True)
+            except OSError:
+                logging.getLogger(__name__).warning('Could not persist media child diagnostics')
 
 
 def local_source(source):
@@ -237,7 +276,30 @@ def download(source,path,start,end,resolution,audio=False,tick=lambda *_:None):
     import sys
     fmt='bestaudio/best' if audio else f'bv*[height<={resolution}]+ba/b[height<={resolution}]'
     args=[sys.executable,'-m','factory.range_download',source,str(path),str(start),str(end),fmt,ffmpeg()]
-    run(args,tick,end-start)
+    for attempt in range(2):
+        token=uuid.uuid4().hex[:12]
+        temporary=path.with_name(f'.{path.stem}-{token}{path.suffix}')
+        diagnostic=path.with_name(f'{path.stem}.{token}.process.json')
+        args[4]=str(temporary)
+        try:
+            run(args,tick,end-start,diagnostic_path=diagnostic)
+            if audio:
+                import av
+                with av.open(str(temporary)) as container:
+                    if not container.streams.audio:raise RuntimeError('Retrieved interval has no audio stream')
+            else:validate_output(temporary,end-start)
+            temporary.replace(path)
+            return path
+        except MediaProcessError as error:
+            error.diagnostic.update(interval=[start,end],attempt=attempt+1,diagnostic_file=diagnostic.name)
+            from jsonfile import write_json_atomic
+            write_json_atomic(diagnostic,error.diagnostic,ensure_ascii=True)
+            if attempt==0 and error.diagnostic.get('retryable'):
+                # New isolated extraction renews expiring URLs. Never retry an
+                # unknown/access/codec failure or download an entire source.
+                time.sleep(1)
+                continue
+            raise
     return path
 
 

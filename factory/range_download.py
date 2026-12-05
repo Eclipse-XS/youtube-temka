@@ -7,16 +7,18 @@ from yt_dlp.utils import download_range_func
 from yt_dlp.postprocessor.ffmpeg import FFmpegPostProcessor
 import ssrf_guard
 from .media import validate_url
+from .diagnostics import DownloadLogger
 
 
 def main():
     source, destination, start, end, fmt, binary = sys.argv[1:]
     binary=shutil.which(binary) or binary
     validate_url(source)
-    opts={'quiet':True,'noplaylist':True,'socket_timeout':20,'retries':2,
+    opts={'quiet':True,'verbose':True,'logger':DownloadLogger(),'noplaylist':True,'socket_timeout':20,'retries':2,
           'format':fmt,'ffmpeg_location':binary,'outtmpl':destination,
           'download_ranges':download_range_func(None,[(float(start),float(end))]),
-          'force_keyframes_at_cuts':True,'overwrites':True}
+          'force_keyframes_at_cuts':True,'overwrites':True,
+          'external_downloader_args':{'ffmpeg':['-loglevel','warning']}}
     if Path(destination).suffix.lower()=='.mp4':
         # Separate VP9/Opus streams otherwise select Matroska and yt-dlp writes
         # destination.mp4.mkv, leaving the pipeline's expected interval missing.
