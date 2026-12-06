@@ -8,6 +8,13 @@ x-worker-environment: &worker-environment
   WHISPER_MODEL: ${WHISPER_MODEL:-small}
   WHISPER_DEVICE: ${WHISPER_DEVICE:-cpu}
   WHISPER_COMPUTE: ${WHISPER_COMPUTE:-int8}
+  ASR_CHUNK_SECONDS: ${ASR_CHUNK_SECONDS:-300}
+  FACTORY_SHORTS_MAX_SECONDS: ${FACTORY_SHORTS_MAX_SECONDS:-180}
+  OMP_NUM_THREADS: '2'
+  OPENBLAS_NUM_THREADS: '2'
+  MKL_NUM_THREADS: '2'
+  MALLOC_ARENA_MAX: '2'
+  FACTORY_HOST_LOCK_DIR: /host-locks
   ASR_HOST_SLOTS: '1'
   OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434}
   OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:3b}
@@ -22,15 +29,17 @@ x-worker-environment: &worker-environment
 services:
   ollama:
     profiles: [controller, worker]
-    image: ollama/ollama@sha256:910d0d8107b538fb0894e63163eb195de0cc7aefcbc666dc62d3b18f71124592
+    image: ${OLLAMA_IMAGE:-ollama/ollama@sha256:910d0d8107b538fb0894e63163eb195de0cc7aefcbc666dc62d3b18f71124592}
     environment:
       OLLAMA_NUM_PARALLEL: '1'
       OLLAMA_MAX_LOADED_MODELS: '1'
       OLLAMA_KEEP_ALIVE: '0'
+      OLLAMA_GPU_REFRESH_TIMEOUT: ${OLLAMA_GPU_REFRESH_TIMEOUT:-15s}
     volumes:
       - ollama_models:/root/.ollama
     restart: unless-stopped
     mem_limit: 4g
+    memswap_limit: 4g
     cpus: 4
     healthcheck:
       test: [CMD, ollama, list]
@@ -44,6 +53,7 @@ services:
       dockerfile: deploy/factory.Dockerfile
       args:
         WITH_TTS: ${WITH_TTS:-0}
+        FACTORY_BUILD_COMMIT: ${FACTORY_BUILD_COMMIT:-}
     environment:
       <<: *worker-environment
       WORKER_ID: ${CONTROLLER_WORKER_ID:-worker-a}
@@ -54,9 +64,11 @@ services:
       - ${SECRETS_DIR:-./secrets}:/run/secrets:ro
       - ${LEGACY_DRIVE_SECRETS_DIR:-./secrets/legacy-drive}:/run/legacy-drive:ro
       - controller_models:/home/factory/.cache
+      - host_locks:/host-locks
     restart: unless-stopped
     stop_grace_period: 30s
-    mem_limit: 6g
+    mem_limit: ${FACTORY_MEMORY_LIMIT:-4g}
+    memswap_limit: ${FACTORY_MEMORY_LIMIT:-4g}
     cpus: 4
   web:
     profiles: [controller]
@@ -80,6 +92,7 @@ services:
       dockerfile: deploy/factory.Dockerfile
       args:
         WITH_TTS: ${WITH_TTS:-0}
+        FACTORY_BUILD_COMMIT: ${FACTORY_BUILD_COMMIT:-}
     environment:
       <<: *worker-environment
       CONTROLLER_URL: ${CONTROLLER_URL:-}
@@ -89,10 +102,12 @@ services:
       - worker_data:/data
       - ${WORKER_SCRATCH_DIR:-./scratch/worker}:/scratch
       - worker_models:/home/factory/.cache
+      - host_locks:/host-locks
       - ${SECRETS_DIR:-./secrets}:/run/secrets:ro
       - ${LEGACY_DRIVE_SECRETS_DIR:-./secrets/legacy-drive}:/run/legacy-drive:ro
     restart: unless-stopped
-    mem_limit: 6g
+    mem_limit: ${FACTORY_MEMORY_LIMIT:-4g}
+    memswap_limit: ${FACTORY_MEMORY_LIMIT:-4g}
     cpus: 4
     healthcheck:
       disable: true
@@ -102,3 +117,5 @@ volumes:
   worker_data:
   worker_models:
   ollama_models:
+  host_locks:
+    name: ai-content-factory-host-locks

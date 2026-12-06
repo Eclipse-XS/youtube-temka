@@ -3,6 +3,7 @@
 No public visibility is possible without a per-channel policy and an explicit
 public/scheduled queue request. Uncertain outcomes cannot start a new upload.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -11,8 +12,8 @@ import time
 import uuid
 from datetime import datetime,timezone,timedelta
 import httpx
-from . import store
-from .drive import Drive, BASE, CHUNK, acknowledged
+from . import config, store
+from .drive import Drive, OAuthRefreshError, BASE, CHUNK, acknowledged
 
 YT='https://www.googleapis.com/youtube/v3'
 
@@ -27,25 +28,65 @@ def token_file(alias):
     return path
 
 
+class PublicationError(ValueError):
+    pass
+
+
+def youtube_client(alias):
+    try:
+        return Drive(token_file(alias))
+    except OAuthRefreshError as error:
+        guidance={
+            'invalid_grant':'Google rejected the refresh token (invalid_grant). Reauthorize the existing YouTube channel.',
+            'invalid_client':'Google rejected the OAuth client (invalid_client). Check the original YouTube OAuth client.',
+            'unauthorized_client':'Google rejected the OAuth client grant (unauthorized_client). Check the YouTube OAuth project.',
+            'invalid_scope':'Google rejected the OAuth scopes (invalid_scope). Reconnect with youtube.upload and youtube.readonly.',
+        }
+        raise PublicationError(guidance.get(error.reason,f'YouTube OAuth refresh failed (HTTP {error.status}).')) from None
+    except ValueError as error:
+        raise PublicationError('YouTube publishing credential is missing or invalid. Connect the intended channel.') from error
+    except httpx.HTTPError:
+        raise PublicationError('Could not reach Google for YouTube OAuth refresh. Check network connectivity and TLS trust.') from None
+
+
+def youtube_channels(client, part):
+    response=client.client.get(YT+'/channels',params={'part':part,'mine':'true'})
+    if not response.is_success:
+        raise upload_error(response,'YouTube channel lookup')
+    return response.json()['items']
+
+
 def discover_channels():
     root=Path(os.environ.get('YOUTUBE_TOKEN_DIR','secrets/youtube'))
     errors=[]
+    available=set()
     for path in root.glob('*.json'):
         if not re.fullmatch(r'[A-Za-z0-9_-]+',path.stem):
             continue
+        available.add(path.stem)
         client=None
         try:
-            client=Drive(token_file(path.stem))
-            response=client.request('GET',YT+'/channels',params={'part':'snippet','mine':'true'})
-            for channel in response.json()['items']:
-                with store.connect() as db:
+            client=youtube_client(path.stem)
+            found=youtube_channels(client,'snippet')
+            with store.connect() as db:
+                expected={row['id'] for row in db.execute('SELECT id FROM channels WHERE alias=?',(path.stem,))}
+                ids={channel['id'] for channel in found}
+                if not ids or (expected and not expected <= ids):
+                    raise PublicationError('OAuth did not confirm the saved channel identity for this credential alias.')
+                for channel in found:
                     db.execute('INSERT INTO channels(id,alias,title) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET alias=excluded.alias,title=excluded.title',(channel['id'],path.stem,channel['snippet']['title']))
-        except Exception:
-            errors.append({'alias':path.stem,'error':'Authorization/channel lookup failed. Check OAuth scopes, API access and token validity.'})
+        except PublicationError as error:
+            errors.append({'alias':path.stem,'error':str(error)})
+        except (httpx.HTTPError,ValueError,KeyError,TypeError):
+            errors.append({'alias':path.stem,'error':'YouTube channel lookup failed. Check network connectivity and API access.'})
         finally:
             if client:
                 client.close()
-    return {'channels':channels(),'errors':errors}
+    saved=channels()
+    for channel in saved:
+        if channel['alias'] not in available:
+            errors.append({'alias':channel['alias'],'error':'YouTube publishing credential is missing for this saved channel.'})
+    return {'channels':saved,'errors':errors}
 
 
 def channels():
@@ -53,21 +94,28 @@ def channels():
         return [{**dict(row),'preferences':store.preferences(row['id'])} for row in db.execute('SELECT c.*,coalesce(s.interval_minutes,120) interval_minutes FROM channels c LEFT JOIN channel_schedules s ON s.channel=c.id')]
 
 
-def set_policy(channel,daily_limit,public_allowed,automatic,interval_minutes=120,preferences=None):
-    if automatic and not public_allowed:
-        raise ValueError('Automatic publishing requires explicit public publishing authorization for this channel')
+def set_policy(channel,daily_limit=None,public_allowed=None,automatic=None,interval_minutes=None,preferences=None):
     with store.connect() as db:
-        if not db.execute('UPDATE channels SET daily_limit=?,public_allowed=?,automatic=? WHERE id=?',(daily_limit,public_allowed,automatic,channel)).rowcount:
+        db.execute('BEGIN IMMEDIATE')
+        current=db.execute('SELECT * FROM channels WHERE id=?',(channel,)).fetchone()
+        if not current:
             raise ValueError('Connect this authorized channel first')
-        db.execute('INSERT OR REPLACE INTO channel_schedules VALUES(?,?)',(channel,interval_minutes))
+        daily_limit=current['daily_limit'] if daily_limit is None else daily_limit
+        public_allowed=current['public_allowed'] if public_allowed is None else public_allowed
+        automatic=current['automatic'] if automatic is None else automatic
+        if automatic and not public_allowed:
+            raise ValueError('Automatic publishing requires explicit public publishing authorization for this channel')
+        db.execute('UPDATE channels SET daily_limit=?,public_allowed=?,automatic=? WHERE id=?',(daily_limit,public_allowed,automatic,channel))
+        if interval_minutes is not None:
+            db.execute('INSERT INTO channel_schedules VALUES(?,?) ON CONFLICT(channel) DO UPDATE SET interval_minutes=excluded.interval_minutes',(channel,interval_minutes))
         if preferences is not None:
             db.execute('INSERT OR REPLACE INTO channel_preferences VALUES(?,?)',(channel,json.dumps(preferences,ensure_ascii=False)))
 
 
-def history():
+def history(limit=200, offset=0):
     with store.connect() as db:
         rows=[]
-        for row in db.execute('SELECT * FROM publications ORDER BY created DESC LIMIT 200'):
+        for row in db.execute('SELECT * FROM publications ORDER BY created DESC LIMIT ? OFFSET ?', (min(500, max(1, int(limit))), max(0, int(offset)))):
             value=dict(row)
             value.pop('session',None)
             value['editable']=row['session'] is None and row['video_id'] is None and row['state'] in ('QUEUED','FAILED')
@@ -76,6 +124,77 @@ def history():
             value['thumbnail_status']=dict(artifact) if artifact else None
             rows.append(value)
         return rows
+
+
+def channel_readiness():
+    """Evaluate real read-only OAuth & policy readiness for every configured channel without mutating tokens."""
+    saved = channels()
+    results = []
+    for ch in saved:
+        status = 'AUTHORIZED'
+        reason = None
+        client = None
+        try:
+            token_file(ch['alias'])
+        except ValueError:
+            status = 'MISSING_CREDENTIALS'
+            reason = 'YouTube OAuth credential file is missing from YOUTUBE_TOKEN_DIR.'
+            results.append({'channel_id': ch['id'], 'alias': ch['alias'], 'title': ch['title'],
+                            'status': status, 'reason': reason, 'public_allowed': bool(ch['public_allowed']),
+                            'automatic': bool(ch['automatic'])})
+            continue
+        try:
+            client = youtube_client(ch['alias'])
+            found = youtube_channels(client, 'id')
+            if ch['id'] not in {item['id'] for item in found}:
+                status = 'WRONG_CHANNEL'
+                reason = 'Authorized OAuth token belongs to a different YouTube channel.'
+        except PublicationError as error:
+            msg = str(error)
+            low = msg.lower()
+            if 'invalid_grant' in low or 'expired' in low:
+                status = 'EXPIRED'
+            elif 'invalid_scope' in low or 'scopes' in low:
+                status = 'SCOPE_MISMATCH'
+            elif 'quota' in low or 'limit' in low:
+                status = 'QUOTA_OR_API_ERROR'
+            elif 'network' in low or 'reach google' in low:
+                status = 'NETWORK_ERROR'
+            else:
+                status = 'INVALID_CREDENTIALS'
+            reason = msg
+        except (httpx.HTTPError, ValueError, KeyError, OSError):
+            status = 'NETWORK_ERROR'
+            reason = 'Could not verify channel readiness against YouTube API.'
+        finally:
+            if client:
+                client.close()
+        results.append({'channel_id': ch['id'], 'alias': ch['alias'], 'title': ch['title'],
+                        'status': status, 'reason': reason, 'public_allowed': bool(ch['public_allowed']),
+                        'automatic': bool(ch['automatic'])})
+    return results
+
+
+def _resolve_local_artifact(jid, output):
+    """Locate and verify a locally stored validated MP4 when Drive delivery is not used."""
+    name = output.get('name')
+    expected_hash = output.get('output_hash')
+    if not name or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,199}\.mp4', name):
+        return None
+    if output.get('validation', {}).get('validated') is not True:
+        return None
+    root = (config.SCRATCH / jid).resolve()
+    path = (root / name).resolve()
+    if path.parent != root or not path.is_file() or path.is_symlink():
+        return None
+    size = path.stat().st_size
+    if size <= 0:
+        return None
+    if expected_hash:
+        with path.open('rb') as fh:
+            if hashlib.file_digest(fh, 'sha256').hexdigest() != expected_hash:
+                return None
+    return {'provider': 'local', 'job': jid, 'name': name, 'size': size, 'output_hash': expected_hash}
 
 
 def publication_status(privacy,publish_at):
@@ -152,11 +271,19 @@ def enqueue(jid,index,channel,title=None,description=None,privacy='private',publ
         output=job['result']['outputs'][index]
     except (KeyError,IndexError):
         raise ValueError('Output not found') from None
-    if not output.get('drive') or not job['result'].get('cloud_verified'):
-        raise ValueError('Verify the Drive upload before publishing')
+    local_artifact = None
+    if output.get('drive') and job['result'].get('cloud_verified'):
+        drive_ref = output['drive']
+    else:
+        drive_ref = None
+        local_artifact = _resolve_local_artifact(jid, output)
+        if not local_artifact:
+            raise ValueError('Verify the Drive upload or retain a validated local MP4 before publishing')
     if output.get('editorial',{}).get('technical_valid') is False or output.get('editorial',{}).get('status')=='REJECTED':raise ValueError('Output failed hard technical or duplicate checks; create a corrected version')
     if not output.get('approved') and not automatic:
         raise ValueError('Approve the output in Editor before publication')
+    if output.get('approved') and output.get('render_id') and output.get('approved_render_id')!=output['render_id']:
+        raise ValueError('Approval belongs to a different render version; review and approve this render')
     if automatic and not output.get('approved') and needs_editorial_review(job,index):
         raise ValueError('Weak or ungrounded selection requires editorial approval before automatic publication')
     status=publication_status(privacy,publish_at)
@@ -184,6 +311,8 @@ def enqueue(jid,index,channel,title=None,description=None,privacy='private',publ
             raise ValueError('Public publishing has not been explicitly enabled for this channel')
         if automatic and not policy['automatic']:
             raise ValueError('Automatic mode has not been enabled for this channel')
+        if automatic and not policy['public_allowed']:
+            raise ValueError('Public publishing has not been explicitly enabled for this channel')
         if automatic and not output.get('approved'):
             prefs=store.preferences(channel)
             if not prefs.get('auto_approve') or output.get('editorial',{}).get('review_required',True):raise ValueError('Explicit editorial approval or channel auto-approval safeguards are required')
@@ -200,7 +329,7 @@ def enqueue(jid,index,channel,title=None,description=None,privacy='private',publ
             next_time=schedule(db,channel,datetime.now(timezone.utc)+timedelta(hours=2),policy['daily_limit'],minutes,store.preferences(channel).get('timezone','UTC'),exclude=prior['id'] if prior else None)
             status={'privacyStatus':'private','publishAt':next_time.isoformat(),'selfDeclaredMadeForKids':False}
         pid=uuid.uuid4().hex
-        metadata={'snippet':snippet,'status':status,'drive':output['drive'],'automatic':automatic,'metadata_version':draft.get('version') if draft else None,'thumbnail':output.get('thumbnail'),'format':job['request'].get('mode','shorts'),'strict_metadata':bool(draft)}
+        metadata={'snippet':snippet,'status':status,'drive':drive_ref,'local_artifact':local_artifact,'automatic':automatic,'metadata_version':draft.get('version') if draft else None,'thumbnail':output.get('thumbnail'),'format':job['request'].get('mode','shorts'),'strict_metadata':bool(draft)}
         if prior:
             db.execute("UPDATE publications SET state='QUEUED',metadata=?,error=NULL WHERE id=? AND state='DRAFT' AND session IS NULL AND video_id IS NULL",(json.dumps(metadata,ensure_ascii=False),prior['id']))
             return prior['id']
@@ -268,10 +397,6 @@ class Uncertain(ValueError):
     pass
 
 
-class PublicationError(ValueError):
-    pass
-
-
 def upload_error(response,operation):
     """Expose known API reasons, never raw Google payloads or session URLs."""
     reasons={
@@ -279,7 +404,10 @@ def upload_error(response,operation):
         'dailyLimitExceeded':'YouTube API daily limit is exhausted; wait for its reset',
         'uploadLimitExceeded':'This channel reached its upload limit; wait before retrying',
         'insufficientPermissions':'Reauthorize this channel with youtube.upload and youtube.readonly scopes',
-        'forbidden':'The API project or channel does not permit this upload; check authorization',
+        'forbidden':'YouTube denied this operation. Check channel permissions and API project restrictions',
+        'accessNotConfigured':'Enable YouTube Data API v3 for this OAuth project',
+        'youtubeSignupRequired':'The authorized Google account must have a YouTube channel',
+        'invalidPrivacyStatus':'YouTube rejected the selected visibility. Check channel settings and API project restrictions',
         'invalidTitle':'Correct the title before retrying',
         'invalidDescription':'Correct the description before retrying; maximum 5000 UTF-8 bytes and no HTML angle brackets',
         'invalidPublishAt':'Correct the future publication time before retrying',
@@ -295,19 +423,38 @@ def upload(publication):
     youtube=None
     drive=None
     try:
-        youtube=Drive(token_file(publication['alias']))
-        authorized=youtube.request('GET',YT+'/channels',params={'part':'id','mine':'true'}).json()['items']
-        if publication['channel'] not in [c['id'] for c in authorized]:
-            raise ValueError('OAuth token is authorized for a different channel; nothing uploaded')
-        drive=Drive()
+        job=store.get(publication['job'])
+        if not job or job['state']!='READY':raise ValueError('Publication source is no longer ready')
+        current=job['result']['outputs'][publication['output']]
+        queued=json.loads(publication['metadata'])
+        if not current.get('approved'):
+            if not queued.get('automatic') or needs_editorial_review(job,publication['output']) or not store.preferences(publication['channel']).get('auto_approve'):
+                raise ValueError('Editorial approval was withdrawn; nothing uploaded')
+        if current.get('render_id') and current.get('approved') and current.get('approved_render_id')!=current['render_id']:raise ValueError('Render approval changed; nothing uploaded')
+        if queued.get('metadata_version') and current.get('publishing_metadata',{}).get('version')!=queued['metadata_version']:raise ValueError('Metadata version changed; nothing uploaded')
         body=json.loads(publication['metadata'])
-        remote=body.pop('drive')
+        remote=body.pop('drive',None)
+        local_artifact=body.pop('local_artifact',None)
         automatic=body.pop('automatic',False)
         internal={k:body.pop(k,None) for k in ('metadata_version','thumbnail','format','strict_metadata')}
         with store.connect() as db:
             policy=db.execute('SELECT * FROM channels WHERE id=?',(publication['channel'],)).fetchone()
             if not policy or ((body['status']['privacyStatus']=='public' or body['status'].get('publishAt')) and not policy['public_allowed']) or (automatic and not policy['automatic']):
-                raise ValueError('Publishing policy was revoked; nothing uploaded')
+                raise PublicationError('Factory channel policy no longer permits this publication.')
+        youtube=youtube_client(publication['alias'])
+        authorized=youtube_channels(youtube,'id')
+        if publication['channel'] not in [c['id'] for c in authorized]:
+            raise PublicationError('YouTube OAuth is authorized for a different channel.')
+        local_path=None
+        if remote:
+            drive=Drive()
+        elif local_artifact:
+            verified_local=_resolve_local_artifact(publication['job'],current)
+            if not verified_local or verified_local['name']!=local_artifact.get('name') or verified_local['output_hash']!=local_artifact.get('output_hash'):
+                raise ValueError('Local artifact is missing or changed after validation; publication blocked')
+            local_path=(config.SCRATCH/publication['job']/verified_local['name']).resolve()
+        else:
+            raise ValueError('No verified Drive or local artifact is available for publication')
         scheduled=body['status'].get('publishAt')
         if scheduled and datetime.fromisoformat(scheduled.replace('Z','+00:00'))<=datetime.now(timezone.utc):
             if publication['session']:
@@ -321,7 +468,7 @@ def upload(publication):
                 from .calendar import schedule
                 next_time=schedule(db,publication['channel'],datetime.now(timezone.utc)+timedelta(hours=2),policy['daily_limit'],minutes,store.preferences(publication['channel']).get('timezone','UTC'),exclude=pid)
                 body['status']['publishAt']=next_time.isoformat()
-                db.execute('UPDATE publications SET metadata=? WHERE id=?',(json.dumps({**body,**internal,'drive':remote,'automatic':automatic},ensure_ascii=False),pid))
+                db.execute('UPDATE publications SET metadata=? WHERE id=?',(json.dumps({**body,**internal,'drive':remote,'local_artifact':local_artifact,'automatic':automatic},ensure_ascii=False),pid))
         if internal.get('strict_metadata') and not publication['session'] and not publication.get('video_id'):
             categories=youtube.request('GET',YT+'/videoCategories',params={'part':'snippet','id':body['snippet']['categoryId']}).json().get('items',[])
             if not any(c.get('id')==body['snippet']['categoryId'] and c.get('snippet',{}).get('assignable') for c in categories):raise ValueError('YouTube category is not assignable; correct publishing metadata before retry')
@@ -330,11 +477,14 @@ def upload(publication):
             # Reconcile it directly; never depend on a possibly expired session.
             complete(pid,{'id':publication['video_id']},body,youtube,publication['channel'])
             return
-        file_id=remote['id']
-        verified=drive.request('GET',BASE+'/files/'+file_id,params={'fields':'id,size,md5Checksum','supportsAllDrives':'true'}).json()
-        if verified.get('md5Checksum')!=remote.get('md5Checksum') or verified.get('size')!=remote.get('size'):
-            raise ValueError('Drive artifact changed after verification; publication blocked')
-        total=int(verified['size'])
+        if remote:
+            file_id=remote['id']
+            verified=drive.request('GET',BASE+'/files/'+file_id,params={'fields':'id,size,md5Checksum','supportsAllDrives':'true'}).json()
+            if verified.get('md5Checksum')!=remote.get('md5Checksum') or verified.get('size')!=remote.get('size'):
+                raise ValueError('Drive artifact changed after verification; publication blocked')
+            total=int(verified['size'])
+        else:
+            total=local_path.stat().st_size
         checkpoint(pid,total=total)
         session=publication['session']
         offset=0
@@ -359,20 +509,28 @@ def upload(publication):
             checkpoint(pid,session=session)
         while offset<total:
             end=min(offset+CHUNK,total)-1
-            # Bound memory even if Drive ignores Range. Never materialize a full MP4.
-            with drive.client.stream('GET',BASE+'/files/'+file_id,params={'alt':'media','supportsAllDrives':'true'},headers={'Range':f'bytes={offset}-{end}'}) as source:
-                if source.status_code!=206:
-                    raise ValueError('Drive did not honor a bounded Range request; upload stopped without a local copy')
-                if source.headers.get('Content-Range')!=f'bytes {offset}-{end}/{total}':
-                    raise ValueError('Drive returned an unexpected byte range')
-                content=bytearray()
-                for chunk in source.iter_bytes(256*1024):
-                    if len(content)+len(chunk)>CHUNK:
-                        raise ValueError('Drive response exceeded the bounded transfer size')
-                    content.extend(chunk)
-                if len(content)!=end-offset+1:
-                    raise ValueError('Drive returned an incomplete chunk; retry the saved upload session')
-            response=youtube.client.put(session,content=bytes(content),headers={'Content-Type':'video/mp4','Content-Length':str(len(content)),'Content-Range':f'bytes {offset}-{end}/{total}'})
+            if remote:
+                # Bound memory even if Drive ignores Range. Never materialize a full MP4.
+                with drive.client.stream('GET',BASE+'/files/'+file_id,params={'alt':'media','supportsAllDrives':'true'},headers={'Range':f'bytes={offset}-{end}'}) as source:
+                    if source.status_code!=206:
+                        raise ValueError('Drive did not honor a bounded Range request; upload stopped without a local copy')
+                    if source.headers.get('Content-Range')!=f'bytes {offset}-{end}/{total}':
+                        raise ValueError('Drive returned an unexpected byte range')
+                    content=bytearray()
+                    for chunk in source.iter_bytes(256*1024):
+                        if len(content)+len(chunk)>CHUNK:
+                            raise ValueError('Drive response exceeded the bounded transfer size')
+                        content.extend(chunk)
+                    if len(content)!=end-offset+1:
+                        raise ValueError('Drive returned an incomplete chunk; retry the saved upload session')
+                payload_bytes=bytes(content)
+            else:
+                with local_path.open('rb') as source_file:
+                    source_file.seek(offset)
+                    payload_bytes=source_file.read(end-offset+1)
+                if len(payload_bytes)!=end-offset+1:
+                    raise ValueError('Local artifact returned an incomplete chunk; retry the saved upload session')
+            response=youtube.client.put(session,content=payload_bytes,headers={'Content-Type':'video/mp4','Content-Length':str(len(payload_bytes)),'Content-Range':f'bytes {offset}-{end}/{total}'})
             if response.status_code in (200,201):
                 complete(pid,response.json(),body,youtube,publication['channel'])
                 return
@@ -405,8 +563,10 @@ def complete(pid,response,metadata,youtube,channel):
     # erase knowledge of a remotely created video.
     checkpoint(pid,video_id=response['id'])
     remote=youtube.request('GET',YT+'/videos',params={'part':'snippet,status','id':response['id']}).json()['items']
-    if not remote or remote[0]['snippet']['channelId']!=channel or remote[0]['status']['privacyStatus']!=metadata['status']['privacyStatus']:
-        raise Uncertain('Video ID exists but channel/privacy verification failed; inspect YouTube Studio')
+    if not remote or remote[0]['snippet']['channelId']!=channel:
+        raise Uncertain('Video ID exists but channel verification failed; inspect YouTube Studio')
+    if remote[0]['status']['privacyStatus']!=metadata['status']['privacyStatus']:
+        raise Uncertain('Video ID exists but YouTube returned a different visibility. Check YouTube Studio and API project restrictions before retrying.')
     if remote[0]['status'].get('uploadStatus') not in ('uploaded','processed'):
         raise Uncertain('Video ID exists but YouTube did not confirm a successful upload status; inspect YouTube Studio')
     expected=metadata['status'].get('publishAt')
@@ -427,7 +587,11 @@ def complete(pid,response,metadata,youtube,channel):
 
 
 def loop(stop):
+    last_schedule_check=0
     while not stop.is_set():
+        if time.monotonic()-last_schedule_check>=60:
+            refresh_scheduled()
+            last_schedule_check=time.monotonic()
         from .youtube_thumbnails import pending
         pending()
         auto_queue()
@@ -436,6 +600,33 @@ def loop(stop):
             upload(publication)
         else:
             stop.wait(5)
+
+
+def refresh_scheduled(now=None):
+    """Observe native schedule completion with GET only; never reupload a video."""
+    now=now or datetime.now(timezone.utc)
+    with store.connect() as db:
+        rows=[dict(r) for r in db.execute("SELECT p.*,c.alias FROM publications p JOIN channels c ON c.id=p.channel WHERE p.state IN ('SCHEDULED','UNCERTAIN') AND p.video_id IS NOT NULL AND json_extract(p.metadata,'$.status.publishAt') IS NOT NULL ORDER BY json_extract(p.metadata,'$.status.publishAt') LIMIT 50")]
+    for item in rows:
+        metadata=json.loads(item['metadata']);scheduled=metadata['status']['publishAt']
+        if datetime.fromisoformat(scheduled.replace('Z','+00:00'))>now:continue
+        youtube=None
+        try:
+            youtube=Drive(token_file(item['alias']))
+            videos=youtube.request('GET',YT+'/videos',params={'part':'snippet,status','id':item['video_id']}).json().get('items',[])
+            if not videos or videos[0]['snippet'].get('channelId')!=item['channel']:raise ValueError('Scheduled channel/video identity is not confirmed')
+            status=videos[0]['status']
+            if status.get('privacyStatus')=='public' and status.get('uploadStatus')=='processed':
+                metadata['scheduled_for']=metadata['status'].pop('publishAt')
+                metadata['status']['privacyStatus']='public'
+                with store.connect() as db:
+                    db.execute("UPDATE publications SET state='PUBLISHED',metadata=?,error=NULL,seen=? WHERE id=? AND state IN ('SCHEDULED','UNCERTAIN')",(json.dumps(metadata,ensure_ascii=False),time.time(),item['id']))
+            elif now-datetime.fromisoformat(scheduled.replace('Z','+00:00'))>timedelta(minutes=10):
+                checkpoint(item['id'],state='UNCERTAIN',error='Scheduled time passed but public/processed status was not confirmed. Check YouTube Studio, channel permissions and API project restrictions; no new upload was created.')
+        except (ValueError,KeyError,OSError,httpx.HTTPError):
+            checkpoint(item['id'],state='UNCERTAIN',error='Scheduled publication verification unavailable; existing video identity preserved for the next read-only check')
+        finally:
+            if youtube:youtube.close()
 
 
 def auto_queue():

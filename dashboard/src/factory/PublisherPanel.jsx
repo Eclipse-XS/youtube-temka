@@ -10,7 +10,11 @@ export default function PublisherPanel({
   refreshJobs,
 }) {
   const [data, setData] = useState({ channels: [], publications: [] }),
+    [readiness, setReadiness] = useState([]),
+    [pubPage, setPubPage] = useState(0),
     [channel, setChannel] = useState(""),
+    [saving, setSaving] = useState(false),
+    [authorizationErrors, setAuthorizationErrors] = useState([]),
     [selected, setSelected] = useState(""),
     [privacy, setPrivacy] = useState("private"),
     [when, setWhen] = useState(""),
@@ -25,11 +29,13 @@ export default function PublisherPanel({
         timezone: "Europe/Kyiv",
       },
     });
-  const refresh = async () => setData(await api("/publisher"));
+  const pubPageSize = 50;
+  const refresh = async (page = pubPage) => setData(await api(`/publisher?limit=${pubPageSize}&offset=${page * pubPageSize}`));
   useEffect(() => {
-    refresh().catch(() => {});
-    const t = setInterval(() => refresh().catch(() => {}), 3000);
-    return () => clearInterval(t);
+    let stopped=false,t;
+    const poll=async()=>{try{await refresh();}catch{}if(!stopped)t=setTimeout(poll,3000);};
+    poll();
+    return () => {stopped=true;clearTimeout(t);};
   }, []);
   useEffect(() => {
     if (!channel && data.channels.length === 1)
@@ -37,6 +43,8 @@ export default function PublisherPanel({
   }, [data.channels.length]);
   const chooseChannel = (id) => {
     setChannel(id);
+    setPrivacy("private");
+    setWhen("");
     const c = data.channels.find((c) => c.id === id);
     if (c)
       setPolicy({
@@ -49,7 +57,11 @@ export default function PublisherPanel({
         },
       });
   };
-  const available = outputs.filter((o) => o.job.result.cloud_verified);
+  const available = outputs.filter(
+    (o) =>
+      o.job.state === "READY" &&
+      (o.job.result.cloud_verified || o.validation?.validated === true),
+  );
   const current = available.find((o) => `${o.job.id}:${o.index}` === selected);
   const change = (key, value) => setPolicy((p) => ({ ...p, [key]: value }));
   const preference = (key, value) =>
@@ -57,7 +69,9 @@ export default function PublisherPanel({
       ...p,
       preferences: { ...p.preferences, [key]: value },
     }));
-  const timezone = policy.preferences.timezone || "Europe/Kyiv";
+  const savedChannel = data.channels.find((entry) => entry.id === channel);
+  const publicAllowed = !!savedChannel?.public_allowed;
+  const timezone = savedChannel?.preferences?.timezone || "Europe/Kyiv";
   const calendarTime = (value) => {
     try {
       return new Date(value).toLocaleString("uk-UA", { timeZone: timezone });
@@ -77,18 +91,46 @@ export default function PublisherPanel({
             публікації потрібна окрема авторизація YouTube.
           </p>
         )}
-        <button
-          onClick={() =>
-            act(async () => {
-              const r = await post("/publisher/discover");
-              await refresh();
-              if (r.errors.length)
-                throw new Error(r.errors.map((e) => e.error).join("; "));
-            })
-          }
-        >
-          Перевірити OAuth і знайти канали
-        </button>
+        <div className="actions">
+          <button
+            onClick={() =>
+              act(async () => {
+                const r = await post("/publisher/discover");
+                await refresh();
+                setAuthorizationErrors(r.errors);
+              })
+            }
+          >
+            Перевірити OAuth і знайти канали
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              act(async () => {
+                const r = await api("/publisher/readiness");
+                setReadiness(r.channels || []);
+              })
+            }
+          >
+            Перевірити готовність каналів
+          </button>
+        </div>
+        {readiness.length > 0 && (
+          <ul>
+            {readiness.map((ch) => (
+              <li key={ch.channel_id}>
+                <b>{ch.title}</b> ({ch.alias}) · <code>{ch.status}</code>
+                {ch.public_allowed ? " · Public дозволено" : " · Лише Private/Unlisted"}
+                {ch.reason ? ` · ${ch.reason}` : ""}
+              </li>
+            ))}
+          </ul>
+        )}
+        {authorizationErrors.map(({alias, error}) => (
+          <p className="warning" key={alias}>
+            {data.channels.find((entry) => entry.alias === alias)?.title || alias} · {error}
+          </p>
+        ))}
         <details>
           <summary>Одноразове підключення</summary>
           <p>
@@ -119,6 +161,7 @@ export default function PublisherPanel({
         {channel && (
           <details>
             <summary>Правила каналу</summary>
+            <div className="grid"><label>Назва профілю<input value={policy.preferences.profile_name||''} onChange={e=>preference('profile_name',e.target.value)}/></label><label>Регіон<input value={policy.preferences.target_region||''} onChange={e=>preference('target_region',e.target.value)}/></label><label>Мова каналу<select value={policy.preferences.metadata_language||''} onChange={e=>preference('metadata_language',e.target.value||null)}><option value="">Мова джерела</option>{['en','es','pt-BR','de','ru','uk'].map(l=><option key={l}>{l}</option>)}</select></label><label>Макет за замовчуванням<select value={policy.preferences.editing_preset||'auto'} onChange={e=>preference('editing_preset',e.target.value)}>{['auto','smart','blur','gameplay','crop'].map(p=><option key={p}>{p}</option>)}</select></label></div>
             <div className="grid">
               <label>
                 Ліміт на добу
@@ -172,7 +215,14 @@ export default function PublisherPanel({
               <input
                 type="checkbox"
                 checked={!!policy.public_allowed}
-                onChange={(e) => change("public_allowed", e.target.checked)}
+                onChange={(e) => {
+                  const allowed = e.target.checked;
+                  setPolicy((previous) => ({
+                    ...previous,
+                    public_allowed: allowed,
+                    automatic: allowed && previous.automatic,
+                  }));
+                }}
               />
               Я дозволяю публічні й заплановані публікації на цьому каналі
             </label>
@@ -180,9 +230,10 @@ export default function PublisherPanel({
               <input
                 type="checkbox"
                 checked={!!policy.automatic}
+                disabled={!policy.public_allowed}
                 onChange={(e) => change("automatic", e.target.checked)}
               />
-              Увімкнути автоматичну чергу для явно вибраних завдань
+              Увімкнути автоматичний розклад для явно вибраних завдань
             </label>
             <label className="check">
               <input
@@ -201,10 +252,29 @@ export default function PublisherPanel({
               потребують ручного перегляду незалежно від цього дозволу.
             </p>
             <button
+              disabled={saving}
               onClick={() =>
                 act(async () => {
-                  await post(`/publisher/channels/${channel}/policy`, policy);
-                  await refresh();
+                  setSaving(true);
+                  try {
+                    const {channel: saved} = await post(`/publisher/channels/${channel}/policy`, {
+                      daily_limit: policy.daily_limit,
+                      public_allowed: !!policy.public_allowed,
+                      automatic: !!policy.automatic,
+                      interval_minutes: policy.interval_minutes,
+                      preferences: policy.preferences,
+                    });
+                    setData((previous) => ({
+                      ...previous,
+                      channels: previous.channels.map((entry) => entry.id === saved.id ? saved : entry),
+                    }));
+                    if (!saved.public_allowed) {
+                      setPrivacy("private");
+                      setWhen("");
+                    }
+                  } finally {
+                    setSaving(false);
+                  }
                 })
               }
             >
@@ -227,7 +297,7 @@ export default function PublisherPanel({
                 key={`${o.job.id}:${o.index}`}
                 value={`${o.job.id}:${o.index}`}
               >
-                {o.title} · {o.approved ? "схвалено" : "потрібен перегляд"}
+                {o.title} · {o.job.result.cloud_verified ? "Drive" : "Локальний MP4"} · {o.approved ? "схвалено" : "потрібен перегляд"}
               </option>
             ))}
           </select>
@@ -259,39 +329,43 @@ export default function PublisherPanel({
               <label>
                 Видимість
                 <select
-                  value={privacy}
+                  value={!publicAllowed && privacy === "public" ? "private" : privacy}
                   onChange={(e) => setPrivacy(e.target.value)}
                 >
                   <option value="private">Приватне</option>
                   <option value="unlisted">За посиланням</option>
-                  <option value="public" disabled={!policy.public_allowed}>
+                  <option value="public" disabled={!publicAllowed}>
                     Публічне
                   </option>
                 </select>
               </label>
               <label>
-                Публічний реліз · час браузера
+                Публічний реліз · {timezone}
                 <input
                   type="datetime-local"
-                  disabled={!policy.public_allowed}
-                  value={when}
+                  disabled={!publicAllowed}
+                  value={publicAllowed ? when : ""}
                   onChange={(e) => setWhen(e.target.value)}
                 />
               </label>
             </div>
+            {!publicAllowed&&<p className="warning">Публічні публікації та розклад вимкнені для цього каналу. У «Правилах каналу» можна окремо дозволити ручний Public; автоматична публікація залишається незалежною.</p>}
             <button
               className="primary"
               disabled={
-                !channel || !current.approved || !current.publishing_metadata
+                !channel || saving || !current.approved || !current.publishing_metadata ||
+                (!publicAllowed && (privacy === "public" || !!when))
               }
               onClick={() =>
                 act(async () => {
+                  const target=data.channels.find(c=>c.id===channel);
+                  if(!window.confirm(`Підтвердити публікацію на каналі ${target?.title||channel} (${channel})? Режим: ${when?'scheduled':privacy}.`))return;
                   await post("/publisher/queue", {
                     job: current.job.id,
                     output: current.index,
                     channel,
                     privacy,
-                    publish_at: when ? new Date(when).toISOString() : null,
+                    publish_at_local: when || null,
                   });
                   await refresh();
                 })
@@ -325,7 +399,11 @@ export default function PublisherPanel({
             ))}
         </ol>
       </section>
-      <h2>Черга та історія</h2>
+      <h2>Черга та історія (сторінка {pubPage + 1})</h2>
+      <div className="actions">
+        <button type="button" disabled={pubPage === 0} onClick={() => { const p = pubPage - 1; setPubPage(p); refresh(p); }}>Новіші</button>
+        <button type="button" disabled={data.publications.length < pubPageSize} onClick={() => { const p = pubPage + 1; setPubPage(p); refresh(p); }}>Старіші</button>
+      </div>
       {data.publications.map((p) => (
         <section key={p.id}>
           <b>{p.metadata.snippet.title}</b>
@@ -351,6 +429,7 @@ export default function PublisherPanel({
           {p.editable && (
             <PublicationEditor
               publication={p}
+              publicAllowed={!!data.channels.find((entry) => entry.id === p.channel)?.public_allowed}
               api={api}
               act={act}
               refresh={refresh}
