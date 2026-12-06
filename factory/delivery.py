@@ -30,7 +30,12 @@ def preflight():
         if error.reason == 'invalid_grant':
             raise DeliveryError('Drive OAuth refresh token expired or revoked (invalid_grant). Renew Drive authorization or switch to local export.') from None
         raise DeliveryError(f'Drive OAuth refresh failed ({error.reason or error.status}). Reconnect Drive or switch to local export.') from None
-    except (ValueError, OSError, KeyError, TypeError, httpx.HTTPError):
+    except ValueError as error:
+        msg = str(error)
+        if 'invalid_grant' in msg or 'expired' in msg or 'TLS' in msg or 'scope' in msg:
+            raise DeliveryError(msg) from None
+        raise DeliveryError('Drive authorization or destination is unavailable. Reconnect Drive or select local export.') from None
+    except (OSError, KeyError, TypeError, httpx.HTTPError):
         raise DeliveryError('Drive authorization or destination is unavailable. Reconnect Drive or select local export.') from None
     finally:
         if drive is not None:

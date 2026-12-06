@@ -1,5 +1,12 @@
 # Factory 10 target hardware
 
+## Patched 4 GiB RTX 3050 verification (December 6, 2026)
+
+- **`factory10-ollama:0.40.16-refresh15` (`OLLAMA_GPU_REFRESH_TIMEOUT=15s`, upstream `d63b702609c4300a2ca07be2bdb0adb9834725e5` + `refresh.patch`) — 3/3 independent cold-reload + different-input warm CUDA cycles PASSED (`probe.py --cycles 3`, exit `0`):**
+  - Cycle 1: `34.563 s` cold / `10.094 s` warm; Cycle 2: `30.859 s` cold / warm passed; Cycle 3: `21.812 s` cold / `11.906 s` warm.
+  - Every cold cycle verified **26/29 GPU layers**, **`CLIP using CUDA0 backend`**, `size_vram = 1,863,361,494 bytes` (~1.74 GiB), `refreshing free memory timeout=15s`, peak `3,016 MiB / 4,096 MiB` GPU VRAM, `1.95–2.97 GiB` Ollama RAM, and zero stale-discovery/watchdog warnings.
+- **Real Factory worker execution on patched Ollama:** Confirmed real GTA `vehicle_crash` (`semantic_score=80.0`, `action_focus=(0.54, 0.67)`) in Shorts and 3 scenes across 3 real GTA sources (`gameplay_vision=230.9 s`, peak container RAM `647.9 MiB`) in the 8.6-minute Balanced Longs compilation.
+
 ## Primary 4 GiB target verification (December 5, 2026)
 
 Verified on the primary production target host: Windows 11, WSL2, Docker Desktop, **NVIDIA GeForce RTX 3050 Laptop GPU (4,096 MiB VRAM, driver 610.88)**, 16 GiB RAM.

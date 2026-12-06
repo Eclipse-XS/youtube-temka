@@ -1,5 +1,11 @@
 # Factory 10 performance observations
 
+## Live remote retrieval, 3-cycle patched Ollama, and 8.6-min 3-source Longs (December 6, 2026)
+
+- **Live YouTube remote retrieval (`xKx6lR17rm0`, 4×45s overlapping Story intervals `60..234s`):** Coalesced bounded acquisition ran **1 remote transfer** (`24,557,315` bytes, `150.04 s`) vs **4 independent transfers** (`25,467,294` bytes, `153.21 s`) — **75.0% fewer remote transfer sessions**, `910 KB` fewer bytes, exact `[45.0, 45.0, 45.0, 45.0]` s decoded clips.
+- **Patched `factory10-ollama:0.40.16-refresh15` 3-cycle 4 GiB CUDA probe:** Cold `34.563 s` / `30.859 s` / `21.812 s`; different-input warm `10.094 s` / `11.906 s`; `26/29` GPU layers and `CLIP using CUDA0 backend` across all 3 cycles (`3,016 MiB` peak GPU).
+- **Real 8.6-minute (516.022 s) 3-source Balanced Longs (`5ad7c706`, 43 scenes, 720p, live Vision):** `gameplay_vision` took `230.9 s`; container memory peaked at `647.9 MiB` across `4,022` samples; CPU `x264` rendered at `0.281` output-sec/render-sec (`8,389.55 s` total wall; `h264_nvenc` recommended for production throughput).
+
 ## Physical 4 GiB RTX 3050 vision probe & retrieval/Longs measurements (December 5, 2026)
 
 ### Physical 4 GiB RTX 3050 live Qwen3-VL probe (Docker Ollama `0.40.16`)

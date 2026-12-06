@@ -5,8 +5,21 @@ FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf22
 COPY --from=denoland/deno:bin@sha256:b507583d3c68ba69f3ed2ce5969ae5b8b70f43421c781279c7aea06435263543 /deno /usr/local/bin/deno
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-noto-core ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY deploy/certs/ /tmp/extra-certs/
+RUN for f in /tmp/extra-certs/*.pem /tmp/extra-certs/*.crt; do \
+      if [ -f "$f" ]; then \
+        base=$(basename "$f"); \
+        cp "$f" "/usr/local/share/ca-certificates/${base%.*}.crt"; \
+      fi; \
+    done && update-ca-certificates && rm -rf /tmp/extra-certs
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
+    REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
+    PIP_CERT=/etc/ssl/certs/ca-certificates.crt \
+    CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
+    HTTPLIB2_CA_CERTS=/etc/ssl/certs/ca-certificates.crt
 COPY requirements-factory.lock ./
-RUN --mount=type=cache,target=/root/.cache/pip pip install --timeout 300 --retries 8 -r requirements-factory.lock
+RUN --mount=type=cache,target=/root/.cache/pip pip install --timeout 300 --retries 8 -r requirements-factory.lock \
+    && python -c "import certifi, shutil; shutil.copyfile('/etc/ssl/certs/ca-certificates.crt', certifi.where())"
 COPY requirements-tts.lock requirements-factory-gpu.lock ./
 COPY deploy/download-wheels.py deploy/gpu-wheels.json /opt/gpu-build/
 ARG WITH_TTS=0

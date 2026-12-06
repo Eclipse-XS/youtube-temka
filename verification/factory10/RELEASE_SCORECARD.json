@@ -864,15 +864,17 @@
     "candidate_remote_check_runs": 0
   },
   "integration_checkpoint": {
-    "date": "2026-12-05",
+    "date": "2026-12-06",
     "branch": "codex/factory-10-rtx3050",
     "collaborator_base": "fdd33ab6ef76efac8fa9d6b158e32faae02001f8",
-    "product_maturity_verified_score": 51,
-    "factory_tests_passed": 282,
-    "factory_tests_failed": 0,
-    "physical_4gib_cycle1_vision": "PASS (28.172s cold, 14.251s warm, 26/29 GPU layers, CLIP CUDA0, 1.74 GiB VRAM)",
-    "physical_4gib_cycle2_cold_reload": "BLOCKED (stock Ollama 0.40.16 fell back to CPU projector, 90.11s timeout; F10-007)",
-    "host_tls_blocker": "Avast Web/Mail Shield SSL scanning (Verify return code 21) blocks container pip install and Google OAuth HTTPS (F10-008, F10-010)"
+    "product_maturity_verified_score": 58,
+    "fresh_complete_regression_passed": 291,
+    "fresh_complete_regression_failed": 0,
+    "physical_4gib_patched_ollama_3cycle": "PASS (3/3 cycles, 26/29 GPU layers, CLIP CUDA0, 1.74 GiB VRAM, zero watchdog warnings)",
+    "live_remote_retrieval_benchmark": "PASS (75.0% fewer transfers: 1 vs 4 on xKx6lR17rm0, 24.56 MB vs 25.47 MB)",
+    "real_8_6min_3source_longs_live_vision": "PASS (516.022s, 43 scenes, 3 Vision-confirmed, 0.0%/-6.7%/-6.7% balance dev, 21.3ms A/V skew, -14.36 LUFS, 647.9 MiB peak RAM)",
+    "container_tls_trust_store": "PASS (strict verification with verified host CA, clean GPU Docker build exit 0)",
+    "live_google_oauth_status": "BLOCKED (Google confirmed invalid_grant on Drive, TheViceScope, Leonida Mayhem; operator renewal required, F10-008)"
   },
   "regression": {
     "implementation_commit": "ac32ab0f2780e83d5b60e19a83cd7474eb28d122",

@@ -274,7 +274,11 @@ def download(source,path,start,end,resolution,audio=False,tick=lambda *_:None):
     # yt-dlp's range downloader uses remote FFmpeg seeking. No unbounded retry.
     # A separate process allows the parent to enforce scratch/lease/time limits.
     import sys
-    fmt='bestaudio/best' if audio else f'bv*[height<={resolution}]+ba/b[height<={resolution}]'
+    fmt='bestaudio/best' if audio else (
+        f'bv*[height<={resolution}][vcodec^=avc1]+ba[ext=m4a]'
+        f'/bv*[height<={resolution}][ext=mp4]+ba[ext=m4a]'
+        f'/bv*[height<={resolution}]+ba/b[height<={resolution}]'
+    )
     args=[sys.executable,'-m','factory.range_download',source,str(path),str(start),str(end),fmt,ffmpeg()]
     for attempt in range(2):
         token=uuid.uuid4().hex[:12]
@@ -450,7 +454,11 @@ def _render(source,output,transcript,start,end,request,background=None,tick=lamb
     if request.logo_asset:
         logo=logo_path or config.DATA/'logos'/request.logo_asset
         if not logo.is_file():raise ValueError('Selected logo is unavailable')
-        args+=['-threads','1','-i',str(logo)]
+        animate_logo = getattr(request,'logo_animation','none')=='fade'
+        if animate_logo:
+            args+=['-loop','1','-t',str(duration),'-threads','1','-i',str(logo)]
+        else:
+            args+=['-threads','1','-i',str(logo)]
         margin=round(getattr(request,'logo_margin',32)*scale)
         logo_fraction=float(getattr(request,'logo_size',0.125))
         logo_w=max(max(16,margin),int(round(width*logo_fraction)))
@@ -466,9 +474,12 @@ def _render(source,output,transcript,start,end,request,background=None,tick=lamb
         logo_chain=f'[{next_input}:v]scale={logo_w}:{logo_h}:force_original_aspect_ratio=decrease,format=rgba'
         if opacity < 0.999:
             logo_chain+=f',colorchannelmixer=aa={opacity:.3f}'
-        if getattr(request,'logo_animation','none')=='fade':
+        if animate_logo:
             logo_chain+=',fade=t=in:st=0:d=0.4:alpha=1'
-        graph+=f';{logo_chain}[logo];{video}[logo]overlay={coords}[branded]'
+            overlay_opts=f'{coords}:shortest=1'
+        else:
+            overlay_opts=coords
+        graph+=f';{logo_chain}[logo];{video}[logo]overlay={overlay_opts}[branded]'
         video='[branded]';next_input+=1
     if request.cta_text:
         cta_size=round(32*scale)

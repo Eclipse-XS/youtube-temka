@@ -18,7 +18,10 @@ def main():
           'format':fmt,'ffmpeg_location':binary,'outtmpl':destination,
           'download_ranges':download_range_func(None,[(float(start),float(end))]),
           'force_keyframes_at_cuts':True,'overwrites':True,
-          'external_downloader_args':{'ffmpeg':['-loglevel','warning']}}
+          'external_downloader_args':{
+              'ffmpeg_i':['-reconnect','1','-reconnect_streamed','1','-reconnect_delay_max','5'],
+              'ffmpeg':['-loglevel','warning'],
+          }}
     if Path(destination).suffix.lower()=='.mp4':
         # Separate VP9/Opus streams otherwise select Matroska and yt-dlp writes
         # destination.mp4.mkv, leaving the pipeline's expected interval missing.

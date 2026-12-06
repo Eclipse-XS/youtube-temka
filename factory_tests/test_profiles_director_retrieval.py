@@ -162,3 +162,88 @@ def test_retrieval_planner_coalesces_dense_story_and_keeps_sparse_ranged():
     local_plan = retrieval_planner.plan_retrieval('upload:game.mp4', 1200.0, story_intervals, is_local=True)
     assert local_plan['strategy'] == 'local_direct'
     assert local_plan['block_count'] == 0
+
+
+def test_content_profile_ranking_weights_signals_and_highlights_affect_ranking(isolated_db):
+    from copy import deepcopy
+    from factory import highlights, pipeline, signals
+
+    comedic = {
+        'source_id': 'source-1', 'start_seconds': 10.0, 'end_seconds': 24.0, 'event_seconds': 14.0,
+        'heuristic_score': 20.0, 'semantic_score': None, 'score': 20.0,
+        'visual_review_state': 'model_hypothesis', 'category': 'npc_behavior',
+        'evidence': {'score_components': {
+            'visible_payoff': False, 'context_clarity': True, 'comedic_contrast': True,
+            'event_completeness': False, 'visual_comprehensibility': True, 'technical_quality': 1.0, 'novelty': None,
+        }},
+    }
+    action = {
+        'source_id': 'source-1', 'start_seconds': 40.0, 'end_seconds': 54.0, 'event_seconds': 44.0,
+        'heuristic_score': 20.0, 'semantic_score': None, 'score': 20.0,
+        'visual_review_state': 'model_hypothesis', 'category': 'combat_fail',
+        'evidence': {'score_components': {
+            'visible_payoff': True, 'context_clarity': False, 'comedic_contrast': False,
+            'event_completeness': True, 'visual_comprehensibility': False, 'technical_quality': 1.0, 'novelty': None,
+        }},
+    }
+
+    # Custom comedy-heavy profile vs competitive profile must flip ordering on identical candidates
+    custom_spec = deepcopy(content_profiles.BUILTIN_PROFILES['gaming_comedy'])
+    custom_spec['id'] = 'comedy_heavy_test'
+    custom_spec['name'] = 'Comedy Heavy Test'
+    custom_spec['ranking_weights'] = {
+        'visible_payoff': 5, 'context_clarity': 15, 'comedic_contrast': 60,
+        'event_completeness': 5, 'visual_comprehensibility': 10, 'technical_quality': 2, 'novelty': 3,
+    }
+    content_profiles.api_save_profile('comedy_heavy_test', content_profiles.ProfileSave(revision=0, spec=custom_spec))
+
+    cands_comedy = [deepcopy(comedic), deepcopy(action)]
+    req_comedy = content_profiles.apply_profile(JobRequest(
+        source='upload:a.mp4', rights_confirmed=True, workflow='highlights', content_profile='comedy_heavy_test',
+    ))
+    pipeline.rank_gameplay(cands_comedy, req_comedy, 1080)
+
+    cands_comp = [deepcopy(comedic), deepcopy(action)]
+    req_comp = content_profiles.apply_profile(JobRequest(
+        source='upload:a.mp4', rights_confirmed=True, workflow='highlights', content_profile='competitive_gaming',
+    ))
+    pipeline.rank_gameplay(cands_comp, req_comp, 1080)
+
+    assert cands_comedy[0]['category'] == 'npc_behavior'
+    assert cands_comp[0]['category'] == 'combat_fail'
+    assert cands_comedy[0]['semantic_score'] != cands_comp[1]['semantic_score']
+    assert cands_comedy[0]['ranking_profile_applied']['profile'] == 'comedy_heavy_test'
+    assert cands_comp[0]['ranking_profile_applied']['profile'] == 'competitive_gaming'
+
+    # Signals discovery consumes profile detection_signals and context window
+    events = [(float(t), 0.005, 0.005, 0.005) for t in range(60)]
+    events[20] = (20.0, 0.01, 0.005, 0.09)  # localized motion
+    events[40] = (40.0, 0.14, 0.005, 0.02)  # global motion
+    cov = {'fps': 1.0, 'black_intervals': []}
+    req_gc = content_profiles.apply_profile(JobRequest(
+        source='upload:a.mp4', rights_confirmed=True, workflow='highlights', content_profile='gaming_comedy', minimum=8, maximum=30,
+    ))
+    req_cg = content_profiles.apply_profile(JobRequest(
+        source='upload:a.mp4', rights_confirmed=True, workflow='highlights', content_profile='competitive_gaming', minimum=8, maximum=30,
+    ))
+    gc_props = signals.gameplay_candidates(events, [], req_gc, 60.0, 't', cov, 'source-1', 10)
+    cg_props = signals.gameplay_candidates(events, [], req_cg, 60.0, 't', cov, 'source-1', 10)
+    gc_local = next(c for c in gc_props if c['proposal_kind'] == 'local_motion')
+    cg_local = next(c for c in cg_props if c['proposal_kind'] == 'local_motion')
+    assert gc_local['heuristic_score'] > cg_local['heuristic_score']  # gaming_comedy weights local_motion 0.9 vs 0.75
+
+    # Speech highlights heuristics consume profile ranking_weights
+    transcript = {'language': 'en', 'segments': [
+        {'start': 0.0, 'end': 8.0, 'text': 'This explains the complete concept with clear structure and concrete examples.'},
+        {'start': 8.0, 'end': 18.0, 'text': 'Every part connects logically so the audience understands the exact takeaway.'},
+    ]}
+    req_edu = content_profiles.apply_profile(JobRequest(
+        source='upload:a.mp4', rights_confirmed=True, workflow='highlights', content_profile='educational', minimum=10, maximum=40,
+    ))
+    req_vis = content_profiles.apply_profile(JobRequest(
+        source='upload:a.mp4', rights_confirmed=True, workflow='highlights', content_profile='general_visual', minimum=10, maximum=40,
+    ))
+    edu_h = highlights.heuristics(transcript, req_edu)
+    vis_h = highlights.heuristics(transcript, req_vis)
+    assert edu_h and vis_h and edu_h[0].score > vis_h[0].score
+

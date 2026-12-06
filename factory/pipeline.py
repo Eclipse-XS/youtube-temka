@@ -80,21 +80,44 @@ def media_signals(source, request, metadata, end, resolution, root, progress):
 
 
 def rank_gameplay(candidates, request, resolution):
+    from .content_profiles import resolve_spec
+
+    default_weights = {'visible_payoff': 30, 'context_clarity': 20, 'comedic_contrast': 15,
+                       'event_completeness': 15, 'visual_comprehensibility': 10, 'technical_quality': 5, 'novelty': 5}
     preferred = {'comedy': {'npc_behavior', 'ragdoll', 'absurd_interaction'},
                  'physics': {'physics_glitch', 'animation_glitch', 'ragdoll'},
                  'stunts': {'vehicle_crash', 'stunt_fail', 'police_chase_fail'}}.get(request.gameplay_focus, set())
-    weights = {'visible_payoff': 30, 'context_clarity': 20, 'comedic_contrast': 15,
-               'event_completeness': 15, 'visual_comprehensibility': 10, 'technical_quality': 5, 'novelty': 5}
+    weights = dict(default_weights)
+    profile_categories = set()
+    profile_id = getattr(request, 'content_profile', None)
+    if profile_id:
+        spec = resolve_spec(request)
+        raw_weights = spec.get('ranking_weights') or {}
+        usable = {k: float(v) for k, v in raw_weights.items() if k in default_weights and float(v) >= 0}
+        total = sum(usable.values())
+        if total > 0:
+            scale = 100.0 / total
+            weights = {k: round(usable.get(k, 0.0) * scale, 4) for k in default_weights}
+        profile_categories = set(spec.get('event_categories') or [])
+    category_counts = {}
+    for item in candidates:
+        cat = item.get('category') or 'unknown_event'
+        category_counts[cat] = category_counts.get(cat, 0) + 1
     for item in candidates:
         components = item['evidence']['score_components']
         components['technical_quality'] = min(1, resolution / 720)
-        if item.get('visual_review_state') == 'model_hypothesis' and item['category'] != 'unknown_event':
+        cat = item.get('category') or 'unknown_event'
+        if components.get('novelty') is None and cat != 'unknown_event':
+            components['novelty'] = round(1.0 / max(1, category_counts.get(cat, 1)), 3)
+        if item.get('visual_review_state') == 'model_hypothesis' and cat != 'unknown_event':
             item['semantic_score'] = round(sum(weight * float(components.get(key) or 0)
                                                for key, weight in weights.items()), 3)
+            if profile_id:
+                item['ranking_profile_applied'] = {'profile': profile_id, 'weights': weights}
         score = item['semantic_score']
         item['score'] = item['heuristic_score'] if score is None else score
     candidates.sort(key=lambda item: (item['semantic_score'] is None,
-                                      -item['score'] - 6 * (item['category'] in preferred),
+                                      -item['score'] - 6 * (item['category'] in preferred) - 3 * (item['category'] in profile_categories),
                                       -item['heuristic_score'], item['event_seconds']))
 
 
@@ -110,7 +133,8 @@ def rank_media(transcript, request, metadata, source, end, resolution, root, pro
     digest=installed_model_digest(progress,model) if identity and model and not defer_visual and (request.gameplay_only or request.max_text_model_calls) else None
     controls=(request.minimum,request.maximum,request.count,request.gameplay_focus,request.gameplay_low_signal_fraction,
               request.max_text_model_calls,request.max_visual_model_calls,request.max_model_context_tokens,
-              request.max_model_output_tokens,request.max_model_seconds)
+              request.max_model_output_tokens,request.max_model_seconds,
+              getattr(request,'content_profile',None),getattr(request,'content_profile_revision',None))
     shareable=bool(identity and not defer_visual and (digest or (request.gameplay_only and not model)))
     if request.gameplay_only:
         proposal_limit = gameplay_proposal_limit(request) if proposal_limit is None else proposal_limit

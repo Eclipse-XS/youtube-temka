@@ -10,7 +10,8 @@ def create(video,target,text='',tick=lambda *_:None):
     from ffmpeg_utils import escape_filter_value
     capture=cv2.VideoCapture(str(video),cv2.CAP_FFMPEG,[cv2.CAP_PROP_N_THREADS,2]);fps=capture.get(cv2.CAP_PROP_FPS) or 30
     duration=(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 1)/fps
-    detector=cv2.CascadeClassifier(cv2.data.haarcascades+'haarcascade_frontalface_default.xml')
+    from .framing import load_face_cascade
+    detector=load_face_cascade(cv2)
     best=None
     try:
         for ratio in (.1,.25,.4,.55,.7,.85):
@@ -19,7 +20,7 @@ def create(video,target,text='',tick=lambda *_:None):
             if not ok:continue
             gray=cv2.cvtColor(cv2.resize(frame,(320,320)),cv2.COLOR_BGR2GRAY)
             brightness=float(gray.mean());sharpness=float(cv2.Laplacian(gray,cv2.CV_64F).var())
-            faces=detector.detectMultiScale(gray,1.1,5,minSize=(25,25))
+            faces=detector.detectMultiScale(gray,1.1,5,minSize=(25,25)) if detector is not None else ()
             score=min(sharpness,1500)+100*len(faces)-(500 if brightness<12 or brightness>245 else 0)
             if best is None or score>best[0]:best=(score,frame,{'selected_time':round(duration*ratio,3),'sharpness':round(sharpness,2),'brightness':round(brightness,2),'face_count':len(faces),'overlay_position':'top' if len(faces) and max(y+h for x,y,w,h in faces)>220 else 'bottom'})
     finally:capture.release()

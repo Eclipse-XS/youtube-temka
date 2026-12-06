@@ -153,7 +153,10 @@ def main():
     parser.add_argument('images', type=Path, nargs=6, metavar='JPEG',
                         help='Two sets of three chronological JPEGs from authorized, distinct sequences')
     parser.add_argument('--container', default='factory10-ollama-refresh')
+    parser.add_argument('--cycles', type=int, default=2, help='Number of independent cold+warm cycles (default 2)')
     args = parser.parse_args()
+    if args.cycles < 1:
+        parser.error('--cycles must be >= 1')
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*',args.container):
         parser.error('Invalid experimental container name')
     try:
@@ -172,12 +175,15 @@ def main():
             raise RuntimeError('Unexpected experimental server version')
         print(json.dumps({'image_id': identity, 'source_revision': SOURCE_REVISION,
                           'ollama_version': VERSION, 'model': MODEL, 'model_digest': DIGEST}), flush=True)
+        all_passed = True
         try:
-            first_passed = probe_cycle(client, args.container, 1, first, second)
-            second_passed = probe_cycle(client, args.container, 2, second, first)
+            for c in range(1, args.cycles + 1):
+                cold_seq, warm_seq = (first, second) if c % 2 == 1 else (second, first)
+                if not probe_cycle(client, args.container, c, cold_seq, warm_seq):
+                    all_passed = False
         finally:
             unload(client)
-    return 0 if first_passed and second_passed else 1
+    return 0 if all_passed else 1
 
 
 if __name__ == '__main__':

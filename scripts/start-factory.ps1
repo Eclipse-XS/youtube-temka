@@ -94,7 +94,10 @@ try {
         $webBase='http://'+$webHost+':'+$webPort.published
     }
     if (-not $Status) {
-        New-Item -ItemType Directory -Force -Path 'secrets','secrets/legacy-drive','scratch/controller','scratch/worker' | Out-Null
+        New-Item -ItemType Directory -Force -Path 'secrets','secrets/legacy-drive','secrets/certs','deploy/certs','scratch/controller','scratch/worker' | Out-Null
+        if (Test-Path -LiteralPath 'secrets/certs/host-extra-ca.pem') {
+            Copy-Item -Force -LiteralPath 'secrets/certs/host-extra-ca.pem' -Destination 'deploy/certs/host-extra-ca.pem'
+        }
         if ($Role -eq 'Worker') {
             $controllerSettings=Invoke-RestMethod ($settings.CONTROLLER_URL.TrimEnd('/')+'/api/settings') -Headers @{Authorization='Bearer '+$settings.FACTORY_TOKEN} -TimeoutSec 15
             $localWorker=& docker @compose ps -q worker

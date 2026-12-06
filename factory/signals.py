@@ -142,6 +142,16 @@ def gameplay_candidates(events, scenes, request, duration, title, coverage, sour
         index = bisect_right(black_starts, time) - 1
         return black_intervals[index] if index >= 0 and time < black_intervals[index][1] else None
 
+    profile_spec = None
+    if getattr(request, 'content_profile', None):
+        from .content_profiles import resolve_spec
+        profile_spec = resolve_spec(request)
+    det = (profile_spec or {}).get('detection_signals') or {}
+    motion_gain = max(0.2, float(det.get('global_motion', 0.75)) / 0.75) if profile_spec else 1.0
+    local_gain = max(0.2, float(det.get('local_motion', 0.75)) / 0.75) if profile_spec else 1.0
+    audio_gain = max(0.2, max(float(det.get('audio_onset', 0.7)), float(det.get('reaction_burst', 0.7))) / 0.7) if profile_spec else 1.0
+    ctx_cfg = (profile_spec or {}).get('context') or {}
+
     strong, quiet, audio_driven = [], [], []
     for at,motion,audio,local_change in events:
         if black_at(at):
@@ -160,15 +170,15 @@ def gameplay_candidates(events, scenes, request, duration, title, coverage, sour
         audio_increase = max(0.0, audio - audio_base)
         if motion >= .025 and increase >= .015:
             kind = 'motion'
-            visible = min(35, 175 * increase) + min(8, 60 * audio_increase)
+            visible = min(35, 175 * increase) * motion_gain + min(8, 60 * audio_increase) * audio_gain
         elif (not scene_cut and 0 < motion < .025 and local_change >= .04 and
               local_change >= motion * 3 and local_increase >= .018):
             kind = 'local_motion'
-            visible = min(14, 110 * local_increase)
+            visible = min(14, 110 * local_increase) * local_gain
             following = [point[0] for point in neighbors if point[0] > at and point[3] >= local_change * .65]
         elif not scene_cut and audio >= .045 and audio_increase >= .025:
             kind = 'audio_reaction'
-            visible = min(22, 140 * audio_increase)
+            visible = min(22, 140 * audio_increase) * audio_gain
             following = [point[0] for point in neighbors if point[0] > at and point[2] >= audio * .55]
         else:
             continue
@@ -176,8 +186,15 @@ def gameplay_candidates(events, scenes, request, duration, title, coverage, sour
         score=visible+follow_through-(12 if scene_cut else 0)
         if score<=0:
             continue
-        length=min(duration,request.maximum,max(request.minimum,8+(max(following,default=at)-at)*2))
-        start=min(duration-length,max(0,at-length*.35))
+        if profile_spec:
+            pre = float(ctx_cfg.get('pre_roll_seconds', 3.0))
+            post = float(ctx_cfg.get('post_roll_seconds', 3.0)) + float(ctx_cfg.get('reaction_tail_seconds', 2.0))
+            tail = max(following, default=at) - at
+            length = min(duration, request.maximum, max(request.minimum, pre + tail + post))
+            start = min(duration - length, max(0, at - min(pre, length * 0.45)))
+        else:
+            length=min(duration,request.maximum,max(request.minimum,8+(max(following,default=at)-at)*2))
+            start=min(duration-length,max(0,at-length*.35))
         leading_black = black_at(start)
         if leading_black:
             start = leading_black[1]
@@ -185,6 +202,14 @@ def gameplay_candidates(events, scenes, request, duration, title, coverage, sour
         trailing_black = black_at(max(start, end - .001))
         if trailing_black and trailing_black[0] > at:
             end = trailing_black[0]
+        # Respect hard scene cuts when an intact coherent clip still fits within [minimum, maximum].
+        if scenes:
+            prev_cuts = [c for c in scenes if start < c <= at - 1.0]
+            if prev_cuts and end - prev_cuts[-1] >= request.minimum:
+                start = prev_cuts[-1]
+            next_cuts = [c for c in scenes if at + 1.5 <= c < end]
+            if next_cuts and next_cuts[0] - start >= request.minimum:
+                end = next_cuts[0]
         if end - start < request.minimum:
             continue
         reason = ('Audio onset or vocal reaction spike suggests a moment for review.' if kind == 'audio_reaction'
@@ -232,7 +257,8 @@ def gameplay_candidates(events, scenes, request, duration, title, coverage, sour
             chosen.append(item)
 
     reserved_quiet=round(limit*request.gameplay_low_signal_fraction)
-    reserved_audio=round(limit*min(.25, max(.15, request.gameplay_low_signal_fraction))) if audio_driven else 0
+    audio_frac = float(((profile_spec or {}).get('model_budget') or {}).get('audio_signal_fraction', min(.25, max(.15, request.gameplay_low_signal_fraction))))
+    reserved_audio=round(limit*audio_frac) if audio_driven else 0
     take(quiet, reserved_quiet)
     take(audio_driven, len(chosen) + reserved_audio)
     take(strong, limit)
@@ -245,7 +271,15 @@ def propose(events, scenes, request, duration, title):
     length = min(duration, (request.minimum+request.maximum)/2)
     if length < request.minimum:
         return []
-    ranked = sorted(events, key=lambda e: -(e[1]*.7 + e[2]*.3))
+    m_weight, a_weight = 0.7, 0.3
+    if getattr(request, 'content_profile', None):
+        from .content_profiles import resolve_spec
+        det = resolve_spec(request).get('detection_signals') or {}
+        mv = float(det.get('global_motion', 0.7))
+        av = max(float(det.get('audio_onset', 0.3)), float(det.get('reaction_burst', 0.3)))
+        if mv + av > 0:
+            m_weight, a_weight = mv / (mv + av), av / (mv + av)
+    ranked = sorted(events, key=lambda e: -(e[1]*m_weight + e[2]*a_weight))
     candidates = []
     selected = []
     for time, motion, audio in ranked:

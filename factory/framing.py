@@ -1,5 +1,23 @@
 """CPU face trajectory, motion-saliency action trajectory, and FFmpeg camera path."""
 from pathlib import Path
+import shutil
+import tempfile
+
+
+def load_face_cascade(cv2):
+    """Load OpenCV Haar cascade safely even when the venv sits inside a non-ASCII Windows path."""
+    src = Path(cv2.data.haarcascades) / 'haarcascade_frontalface_default.xml'
+    detector = cv2.CascadeClassifier(str(src))
+    if not detector.empty():
+        return detector
+    if src.is_file():
+        ascii_copy = Path(tempfile.gettempdir()) / 'factory-haarcascade_frontalface_default.xml'
+        if not ascii_copy.is_file() or ascii_copy.stat().st_size != src.stat().st_size:
+            shutil.copyfile(src, ascii_copy)
+        detector = cv2.CascadeClassifier(str(ascii_copy))
+        if not detector.empty():
+            return detector
+    return None
 
 
 def dedupe_sendcmd_lines(xs, fps, target='crop@c'):
@@ -26,7 +44,10 @@ def trajectory(source, duration):
         return None, {'strategy': 'blur_fallback', 'reason': 'No decodable video'}
     crop_w = min(width, int(height * 9 / 16)) // 2 * 2
     crop_h = min(height, int(crop_w * 16 / 9)) // 2 * 2
-    detector = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
+    detector = load_face_cascade(cv2)
+    if detector is None:
+        capture.release()
+        return None, {'strategy': 'blur_fallback', 'reason': 'Face detector model unavailable'}
     camera = (width - crop_w) / 2
     positions = []
     detections = 0

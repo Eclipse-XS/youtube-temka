@@ -5,55 +5,55 @@
   "minimum_total_score": 90,
   "minimum_domain_percent": 85,
   "maximum_score": 100,
-  "verified_score": 51,
+  "verified_score": 58,
   "release_status": "FACTORY_10_RELEASE_CANDIDATE_BLOCKED",
   "domains": {
     "A": {
       "name": "Architecture and maintainability",
       "weight": 8,
       "checks": [
-        {"id": "A1", "weight": 3, "requirement": "Coherent module boundaries and documented contracts.", "status": "PASS", "evidence": "ARCHITECTURE_DECISIONS.md", "finding": "Modular backend boundaries (content_profiles, edit_director, retrieval_planner, diagnostics, brand_kits, compilation, framing, signals, publisher, progress, store, pipeline, api) and dashboard views documented and verified by 282/282 passing tests."},
-        {"id": "A2", "weight": 2, "requirement": "Consistent configuration and versioned schemas.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "CPU and GPU Compose configurations validate (exit 0), SQLite schemas are versioned (brand_kits, content_profiles, submission_keys, job_operations, metadata_versions), and Dockerfile build args sit below dependency layers."},
+        {"id": "A1", "weight": 3, "requirement": "Coherent module boundaries and documented contracts.", "status": "PASS", "evidence": "ARCHITECTURE_DECISIONS.md", "finding": "Modular boundaries verified across 291/291 fresh passing tests, including unified CA trust store (factory/tls.py) and non-ASCII Windows OpenCV cascade loader."},
+        {"id": "A2", "weight": 2, "requirement": "Consistent configuration and versioned schemas.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "CPU and GPU Compose configs pass (exit 0), clean from-scratch GPU Docker controller build passes under strict TLS (exit 0), and SQLite schemas are versioned."},
         {"id": "A3", "weight": 2, "requirement": "Non-destructive migration and compatibility verification.", "status": "PASS", "evidence": "DEPLOYMENT_AND_ROLLBACK.md", "finding": "Live production SQLite backup (38 jobs, 2 channels, sha256 86c2b9a8...) passed integrity_check and isolated restore; live upgraded container migrated non-destructively with PRAGMA quick_check = ok."},
-        {"id": "A4", "weight": 1, "requirement": "Reproducibility and justified architecture decisions.", "status": "PASS", "evidence": "ARCHITECTURE_DECISIONS.md", "finding": "reproducibility.json records timeline/input/asset hashes and application_commit; all Factory 10 completion trade-offs are documented in ARCHITECTURE_DECISIONS.md."}
+        {"id": "A4", "weight": 1, "requirement": "Reproducibility and justified architecture decisions.", "status": "PASS", "evidence": "ARCHITECTURE_DECISIONS.md", "finding": "reproducibility.json verified on real 8.6-minute Longs (timeline_sha256, application_commit, 4,022 resource samples); trade-offs recorded in ARCHITECTURE_DECISIONS.md."}
       ]
     },
     "B": {
       "name": "Extensibility and content profiles",
       "weight": 7,
       "checks": [
-        {"id": "B1", "weight": 3, "requirement": "Functional profile-driven analysis and editorial strategy.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "Nine server-side versioned Content Profiles resolve analysis, framing, and Edit Director defaults via /api/content-profiles and CreatePage; verified by test_profiles_director_retrieval.py (5/5) and live API."},
-        {"id": "B2", "weight": 2, "requirement": "Demonstrated non-GTA processing.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "Neverball non-GTA Short, two-source compilation, and edited revision reached READY with decoded outputs, supplemented by non-GTA profile/framing/signal regressions."},
-        {"id": "B3", "weight": 2, "requirement": "New channel/profile configuration without modifying generic pipeline logic.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "Custom Content Profiles, versioned per-channel Brand Kits (Shorts/Longs), and channel publication policies persist in SQLite and apply declaratively without pipeline code edits."}
+        {"id": "B1", "weight": 3, "requirement": "Functional profile-driven analysis and editorial strategy.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "Profile ranking_weights, detection_signals, context windows, audio_signal_fraction, and speech highlight weights are actively consumed; verified by unit test flipping rankings across profiles and live GTA Shorts (ranking_profile_applied=gaming_comedy, semantic_score=80.0)."},
+        {"id": "B2", "weight": 2, "requirement": "Demonstrated non-GTA processing.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "Neverball non-GTA Short/compilation/revision and Minecraft 1080p60 Vision probe verified alongside GTA production workflows."},
+        {"id": "B3", "weight": 2, "requirement": "New channel/profile configuration without modifying generic pipeline logic.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "Custom Content Profiles, versioned per-channel Brand Kits (Shorts/Longs), and channel policies persist in SQLite and apply declaratively without pipeline code edits."}
       ]
     },
     "C": {
       "name": "Recovery and artifact protection",
       "weight": 12,
       "checks": [
-        {"id": "C1", "weight": 4, "requirement": "Durable task-level checkpoints and selective retry.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "Per-clip failure isolation persists clip_tasks and validated sibling outputs; POST /api/jobs/{jid}/clips/{index}/retry and delivery-only resume reuse checkpoints without repeating completed clips (test_task_isolation_progress.py, test_workflows.py, test_delivery.py)."},
-        {"id": "C2", "weight": 3, "requirement": "Worker/controller restart and failure recovery.", "status": "PASS", "evidence": "DEPLOYMENT_AND_ROLLBACK.md", "finding": "Live docker compose restart controller web recovered cleanly (health=ok, worker_alive=true, 38 jobs + 2 channels intact), backed by lease/interruption regressions (test_recovery.py, test_workflows.py)."},
-        {"id": "C3", "weight": 3, "requirement": "Protection of completed artifacts.", "status": "PASS", "evidence": "DEFECT_REGISTER.md", "finding": "Validated local exports and prior render generations are protected through failed-job expiry, partial clip failure, cancelled revisions, and Drive failures (test_cleanup.py, test_task_isolation_progress.py, test_delivery.py)."},
-        {"id": "C4", "weight": 2, "requirement": "Idempotency and partial-completion correctness.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "Atomic Idempotency-Key deduplication with 409 conflict guard, non-regressing clips_completed/validated_outputs counters, transient auto-requeue, and explicit BLOCKED partial_completion semantics verified."}
+        {"id": "C1", "weight": 4, "requirement": "Durable task-level checkpoints and selective retry.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "Verified on real GTA footage: clip-2 failure left job BLOCKED with clips 1 & 3 preserved (unchanged SHA-256), and targeted retry_clip ran pass2_renders=['clip-2.mp4'] with zero repeated downloads."},
+        {"id": "C2", "weight": 3, "requirement": "Worker/controller restart and failure recovery.", "status": "PASS", "evidence": "DEPLOYMENT_AND_ROLLBACK.md", "finding": "Live docker compose restarts and full Docker Desktop restarts recovered cleanly (health=ok, worker_alive=true, 38 jobs + 2 channels intact), backed by lease/interruption regressions."},
+        {"id": "C3", "weight": 3, "requirement": "Protection of completed artifacts.", "status": "PASS", "evidence": "DEFECT_REGISTER.md", "finding": "Validated local exports and prior render generations are protected through failed-job expiry, partial clip failure, cancelled revisions, and Drive failures."},
+        {"id": "C4", "weight": 2, "requirement": "Idempotency and partial-completion correctness.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "Atomic Idempotency-Key deduplication with 409 conflict guard, non-regressing counters, transient auto-requeue, and explicit BLOCKED partial_completion semantics verified."}
       ]
     },
     "D": {
       "name": "Progress and diagnostics",
       "weight": 8,
       "checks": [
-        {"id": "D1", "weight": 3, "requirement": "Correct aggregate and operation-level progress.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "Progress batch API separates per-clip job_operations (project=False) from aggregate retrieval/rendering/validation stage status so failed partial batches never falsely report completed (test_task_isolation_progress.py)."},
-        {"id": "D2", "weight": 2, "requirement": "Actionable structured error classification.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "diagnostics.py classifies AUTH_EXPIRED, QUOTA_EXHAUSTED, STORAGE_FULL, GPU_EXHAUSTED, MEMORY_EXHAUSTED, NETWORK_TRANSIENT, FORMAT_OR_CODEC with confidence levels and operator actions (test_media_diagnostics.py)."},
-        {"id": "D3", "weight": 2, "requirement": "Retry, heartbeat and resource-wait visibility.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "Worker heartbeats, retry_at backoff, attempt counters, and degraded visual review indicators are persisted and surfaced in StageProgress and Jobs."},
-        {"id": "D4", "weight": 1, "requirement": "Sanitized diagnostic reporting and bounded logs.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "GET /api/jobs/{jid}/diagnostics strips secrets/tokens/headers via sanitize_obj; verified in unit tests and live deployed container (diagnostics_ok=true) with Copy/Download UI controls."}
+        {"id": "D1", "weight": 3, "requirement": "Correct aggregate and operation-level progress.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "Verified live on real partial failure: rendering aggregate stage recorded status='failed', current=2/3, message='2/3 clips completed; 1 failed' while per-clip ops tracked separately."},
+        {"id": "D2", "weight": 2, "requirement": "Actionable structured error classification.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "Live preflight Drive check and Publisher readiness report exact actionable invalid_grant diagnostics; MediaProcessError classifies child failures with sanitized stderr."},
+        {"id": "D3", "weight": 2, "requirement": "Retry, heartbeat and resource-wait visibility.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "Worker heartbeats, retry_at backoff, model operation metrics, and degraded visual review banners verified live in Jobs and Editor."},
+        {"id": "D4", "weight": 1, "requirement": "Sanitized diagnostic reporting and bounded logs.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "Live GET /api/jobs/{jid}/diagnostics returns structured sanitized JSON with zero token leakage (verified against FACTORY_TOKEN)."}
       ]
     },
     "E": {
       "name": "Resource efficiency and scalability",
       "weight": 10,
       "checks": [
-        {"id": "E1", "weight": 3, "requirement": "Target-machine memory safety and resource scheduling.", "status": "BLOCKED", "evidence": "TARGET_HARDWARE.md", "finding": "Physical 4 GiB RTX 3050 Cycle 1 succeeded (1.74 GiB VRAM, 26/29 GPU layers, CUDA projector), but Cycle 2 cold reload on stock Ollama 0.40.16 fell back to CPU projector (90.11s timeout, F10-007)."},
-        {"id": "E2", "weight": 3, "requirement": "Measured ingestion, caching and recomputation improvements.", "status": "PASS", "evidence": "PERFORMANCE.md", "finding": "retrieval_planner coalesces 30 sequential Story intervals into <=6 bounded blocks (>=80% session reduction), warm timeline cache gives 57.6% speedup, and targeted clip retry skips completed clips."},
-        {"id": "E3", "weight": 3, "requirement": "Production workload performance acceptance.", "status": "BLOCKED", "evidence": "PERFORMANCE.md", "finding": "Production Workload S/L/E end-to-end timing and peak memory require held-out corpus and multi-cycle 4 GiB vision stability (F10-007, F10-009)."},
+        {"id": "E1", "weight": 3, "requirement": "Target-machine memory safety and resource scheduling.", "status": "PASS", "evidence": "TARGET_HARDWARE.md", "finding": "Patched factory10-ollama:0.40.16-refresh15 passed 3/3 independent cold-reload + warm different-input CUDA cycles on physical 4 GiB RTX 3050 (26/29 GPU layers, CLIP CUDA0, 1.74 GiB VRAM, 3,016 MiB peak GPU, zero stale discovery), and 43-scene 8.6-min Longs peaked at 647.9 MiB container RAM."},
+        {"id": "E2", "weight": 3, "requirement": "Measured ingestion, caching and recomputation improvements.", "status": "PASS", "evidence": "PERFORMANCE.md", "finding": "Verified on live remote YouTube source (xKx6lR17rm0): coalesced bounded acquisition reduced remote transfers 75.0% (1 vs 4), saved 910 KB overlap bytes, and reduced wall time (150.04s vs 153.21s); targeted clip recovery repeated 0 downloads/renders."},
+        {"id": "E3", "weight": 3, "requirement": "Production workload performance acceptance.", "status": "BLOCKED", "evidence": "PERFORMANCE.md", "finding": "Real 8.6-min 3-source Longs rendered cleanly on CPU x264 at 0.281 output-sec/render-sec (8,389s wall; nvenc recommended for production speed); matched 3x-cold/3x-warm held-out Workload S/L/E benchmarks remain open."},
         {"id": "E4", "weight": 1, "requirement": "Verified multi-worker capability and documented scale limits.", "status": "UNVERIFIED", "evidence": "../../docs/FACTORY_DEPLOYMENT.md", "finding": "Single-host controller/worker verified live; multi-worker mixed-capability scale run remains pending."}
       ]
     },
@@ -62,10 +62,10 @@
       "weight": 12,
       "checks": [
         {"id": "F1", "weight": 4, "requirement": "Held-out precision and recall targets.", "status": "BLOCKED", "evidence": "ACCEPTANCE_CORPUS.json", "finding": "Checked-in corpus manifest is empty; authorized held-out GTA footage and independent annotations are required (F10-006)."},
-        {"id": "F2", "weight": 2, "requirement": "Low-motion and silent-event discovery.", "status": "BLOCKED", "evidence": "EDITORIAL_ACCEPTANCE.md", "finding": "Automated tests verify audio_reaction, local_motion, and motion reserved pools (test_factory10_completion.py), but annotated held-out subset is unavailable (F10-006)."},
-        {"id": "F3", "weight": 3, "requirement": "Grounded semantic verification and reliable inference.", "status": "BLOCKED", "evidence": "TARGET_HARDWARE.md", "finding": "Physical 4 GiB RTX 3050 Cycle 1 cold (28.17s) and warm (14.25s) verified CUDA projector and schema-valid VisualReview, but Cycle 2 cold reload regressed (F10-007) and held-out review is pending (F10-006)."},
+        {"id": "F2", "weight": 2, "requirement": "Low-motion and silent-event discovery.", "status": "BLOCKED", "evidence": "EDITORIAL_ACCEPTANCE.md", "finding": "Automated tests verify audio_reaction, local_motion, and motion reserved pools, but annotated held-out subset is unavailable (F10-006)."},
+        {"id": "F3", "weight": 3, "requirement": "Grounded semantic verification and reliable inference.", "status": "BLOCKED", "evidence": "TARGET_HARDWARE.md", "finding": "Patched 4 GiB CUDA vision passed 3/3 cold-reload cycles and live Factory worker confirmed real GTA events (vehicle_crash, visual_reaction, grounded action_focus), but annotated held-out accuracy remains open (F10-006)."},
         {"id": "F4", "weight": 2, "requirement": "Event completeness and diversity.", "status": "BLOCKED", "evidence": "EDITORIAL_ACCEPTANCE.md", "finding": "Setup, payoff, and event diversity require independent human ratings on held-out media (F10-006)."},
-        {"id": "F5", "weight": 1, "requirement": "Transparent coverage and evidence reporting.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "signals.py emits coverage_ratio, signals_enabled, and unanalyzed_regions; Jobs and Editor surface degraded visual inference explicitly (test_factory10_completion.py, test_factory10.py)."}
+        {"id": "F5", "weight": 1, "requirement": "Transparent coverage and evidence reporting.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "Coverage ratios and degraded visual review notices verified in live Jobs and Editor UI (694/1174s coverage banner + incomplete review notice)."}
       ]
     },
     "G": {
@@ -73,8 +73,8 @@
       "weight": 12,
       "checks": [
         {"id": "G1", "weight": 4, "requirement": "Accepted automatic Shorts.", "status": "BLOCKED", "evidence": "EDITORIAL_ACCEPTANCE.md", "finding": "Ten prespecified held-out Shorts and independent human review are pending (F10-006)."},
-        {"id": "G2", "weight": 3, "requirement": "Appropriate automatic editing decisions.", "status": "BLOCKED", "evidence": "EDITORIAL_ACCEPTANCE.md", "finding": "edit_director.py implements intensity tiers, evidence gating, anti-spam rhythm, and decision rationale (test_profiles_director_retrieval.py); independent human evaluation on annotated scenes is pending (F10-006)."},
-        {"id": "G3", "weight": 3, "requirement": "Correct framing, readability and technical rendering.", "status": "UNVERIFIED", "evidence": "REGRESSION_RESULTS.md", "finding": "FFmpeg+numpy action_trajectory reframing, Brand Kit logo filtergraph, and 100 ms A/V alignment pass controlled regressions (test_factory10_completion.py); held-out visual matrix remains open."},
+        {"id": "G2", "weight": 3, "requirement": "Appropriate automatic editing decisions.", "status": "BLOCKED", "evidence": "EDITORIAL_ACCEPTANCE.md", "finding": "edit_director.py implements intensity tiers, evidence gating, anti-spam rhythm, and decision rationale; independent human evaluation on annotated scenes is pending (F10-006)."},
+        {"id": "G3", "weight": 3, "requirement": "Correct framing, readability and technical rendering.", "status": "UNVERIFIED", "evidence": "REGRESSION_RESULTS.md", "finding": "Visual inspection of real Shorts (1080x1920, 33.3ms A/V skew, -15.01/-13.87 LUFS, fade-in logo, readable captions), remote Story (0-30ms skew, blur background), and 8.6-min 720p Longs (21.3ms skew, -14.36 LUFS) verified technical quality; fast-cut multi-scene bleed on compilation sources and full held-out visual matrix remain open."},
         {"id": "G4", "weight": 2, "requirement": "Grounded hooks, accurate captions and preserved audio.", "status": "BLOCKED", "evidence": "EDITORIAL_ACCEPTANCE.md", "finding": "Independent timestamps and human ratings on held-out media are required (F10-006)."}
       ]
     },
@@ -82,48 +82,48 @@
       "name": "Longs planning and source balance",
       "weight": 8,
       "checks": [
-        {"id": "H1", "weight": 3, "requirement": "Two accepted real 8–15-minute Longs.", "status": "BLOCKED", "evidence": "EDITORIAL_ACCEPTANCE.md", "finding": "Two independent held-out 8–15-minute GTA compilations and human editorial ratings are unavailable (F10-006)."},
-        {"id": "H2", "weight": 2, "requirement": "Target-duration correctness.", "status": "PASS", "evidence": "PERFORMANCE.md", "finding": "Adaptive scene_budget lifts the 20-scene ceiling to 120; 5-source 900s (15-min) test hits target within ±5% (test_factory10_completion.py) and closing-scene selection reaches feasible targets cleanly."},
-        {"id": "H3", "weight": 2, "requirement": "Source-distribution correctness.", "status": "PASS", "evidence": "PERFORMANCE.md", "finding": "All five explicit source-balance modes (balanced, proportional, quality_first, weighted, chronological) and build_balance_report keep 5-source 15-min balanced compilations within ±20% per source (test_factory10_completion.py)."},
-        {"id": "H4", "weight": 1, "requirement": "Verified transition, narrative and chapter behavior.", "status": "UNVERIFIED", "evidence": "EDITORIAL_ACCEPTANCE.md", "finding": "Controlled regressions verify transitions, title cards, chapters, and continuity; human review on candidate 8–15-minute Longs remains open."}
+        {"id": "H1", "weight": 3, "requirement": "Two accepted real 8–15-minute Longs.", "status": "BLOCKED", "evidence": "EDITORIAL_ACCEPTANCE.md", "finding": "One real 8.6-minute (516s) 3-source Balanced GTA Longs with live Vision was produced and inspected; two independently human-accepted 8-15-minute Longs on held-out corpus remain pending (F10-006)."},
+        {"id": "H2", "weight": 2, "requirement": "Target-duration correctness.", "status": "PASS", "evidence": "PERFORMANCE.md", "finding": "Verified on real 3-source GTA Longs (516.022s vs 540s target, -4.4%, 43 scenes, within_target_duration=true) and 15-minute 5-source regression."},
+        {"id": "H3", "weight": 2, "requirement": "Source-distribution correctness.", "status": "PASS", "evidence": "PERFORMANCE.md", "finding": "Verified on real 3-source 8.6-min GTA Longs (source-1 180s/0.0% dev, source-2 168s/-6.7% dev, source-3 168s/-6.7% dev, all_within_tolerance=true) plus 5-source balance mode regressions."},
+        {"id": "H4", "weight": 1, "requirement": "Verified transition, narrative and chapter behavior.", "status": "UNVERIFIED", "evidence": "EDITORIAL_ACCEPTANCE.md", "finding": "Real 8.6-min Longs verified cold-open selection and chapters/fades; human editorial review on two held-out Longs remains open."}
       ]
     },
     "I": {
       "name": "Branding and persistent profiles",
       "weight": 5,
       "checks": [
-        {"id": "I1", "weight": 2, "requirement": "Versioned server-side Brand Kits.", "status": "PASS", "evidence": "ARCHITECTURE_DECISIONS.md", "finding": "Append-only SQLite Brand Kit revisions per channel and output mode (Shorts/Longs) with optimistic concurrency and logo placement/size/opacity/margin/animation controls (test_brand_kits.py, test_factory10_completion.py)."},
-        {"id": "I2", "weight": 2, "requirement": "Correct branding in all three workflows.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "Brand Kit presets and FFmpeg logo filtergraph apply consistently across Shorts, Story, and Longs with decoded frame verification (test_factory10_completion.py, test_brand_kits.py)."},
-        {"id": "I3", "weight": 1, "requirement": "Persistence across browsers, workers and restarts.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "Server-side SQLite persistence verified across independent browser contexts and live container restart."}
+        {"id": "I1", "weight": 2, "requirement": "Versioned server-side Brand Kits.", "status": "PASS", "evidence": "ARCHITECTURE_DECISIONS.md", "finding": "Append-only SQLite Brand Kit revisions per channel and output mode (Shorts/Longs) with optimistic concurrency and logo position/size/opacity/margin/animation."},
+        {"id": "I2", "weight": 2, "requirement": "Correct branding in all three workflows.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "Visually verified rendered top-right VICE SCOPE logo on real 1080x1920 Shorts (with fixed fade-in animation) and real 8.6-min 1280x720 Longs contact sheets, plus Story regression coverage."},
+        {"id": "I3", "weight": 1, "requirement": "Persistence across browsers, workers and restarts.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "Server-side SQLite persistence verified across independent browser contexts and full Docker restarts."}
       ]
     },
     "J": {
       "name": "UI/UX and editor",
       "weight": 8,
       "checks": [
-        {"id": "J1", "weight": 2, "requirement": "Correct Create and preflight workflow.", "status": "UNVERIFIED", "evidence": "REGRESSION_RESULTS.md", "finding": "CreatePage updated with Content Profiles, Editing Intensity, Framing Strategy, Longs Balance, Story range, and Drive warning (Vite build green); full authenticated browser run across all workflows remains open."},
-        {"id": "J2", "weight": 2, "requirement": "Practical Jobs and recovery workflow.", "status": "UNVERIFIED", "evidence": "REGRESSION_RESULTS.md", "finding": "Jobs search/filter/sort/pagination, per-clip retry buttons, and sanitized diagnostics export implemented and API-verified; full authenticated browser recovery walkthrough remains open."},
-        {"id": "J3", "weight": 3, "requirement": "Functional timeline editor, preview and revision.", "status": "UNVERIFIED", "evidence": "REGRESSION_RESULTS.md", "finding": "Proportional timeline strip, Undo/Redo, stale preview fidelity warning, source balance bar, and Edit Director rationale added; full authenticated browser edit/replay matrix remains open."},
-        {"id": "J4", "weight": 1, "requirement": "Accessibility, consistent states and responsive presentation.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "Live deployed http://127.0.0.1:5175/factory.html verified in Chromium at desktop (1280x800) and mobile (390x844) with 0 console errors, 0 failed assets, fail-closed auth gate, and no horizontal overflow."}
+        {"id": "J1", "weight": 2, "requirement": "Correct Create and preflight workflow.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "Live authenticated Chrome walkthrough of Create (01-create.png) verified Profiles, Intensity, Framing, Brand Kit logo, and both channels; live POST /api/preflight verified story_range and exact invalid_grant Drive warning."},
+        {"id": "J2", "weight": 2, "requirement": "Practical Jobs and recovery workflow.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "Live authenticated Chrome walkthrough of Jobs (02-jobs.png) verified search, state/workflow filters, sort, pagination (15/38, page 1/3), degraded notices, and sanitized diagnostics export."},
+        {"id": "J3", "weight": 3, "requirement": "Functional timeline editor, preview and revision.", "status": "UNVERIFIED", "evidence": "REGRESSION_RESULTS.md", "finding": "Live authenticated Editor (03-editor.png) rendered real 32-part GTA job with video player, coverage banner, and review gate; full interactive browser Undo/Redo + draft proxy + final revision replay matrix remains open."},
+        {"id": "J4", "weight": 1, "requirement": "Accessibility, consistent states and responsive presentation.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "Live deployed http://127.0.0.1:5175/factory.html verified in Chrome at desktop (1366x900, 1280x800) and mobile (390x844) with 0 console errors, 0 page errors, and 0 failed asset loads."}
       ]
     },
     "K": {
       "name": "Delivery and Publisher",
       "weight": 7,
       "checks": [
-        {"id": "K1", "weight": 2, "requirement": "Verified Drive delivery and upload-only recovery.", "status": "BLOCKED", "evidence": "DEPLOYMENT_AND_ROLLBACK.md", "finding": "Controlled delivery-only resume and local fallback pass (test_delivery.py), but live containerized Drive OAuth fails under host Avast TLS interception and expired Testing-mode OAuth tokens (F10-008)."},
-        {"id": "K2", "weight": 2, "requirement": "Correct persistent channel authorization and policies.", "status": "UNVERIFIED", "evidence": "DEPLOYMENT_AND_ROLLBACK.md", "finding": "Both production channels (TheViceScope, Leonida Mayhem) and policies survived upgrade and restart, and /api/publisher/readiness reports actionable diagnostics; live OAuth renewal remains blocked by host TLS interception (F10-008)."},
-        {"id": "K3", "weight": 2, "requirement": "Verified publication, scheduling and reconciliation.", "status": "BLOCKED", "evidence": "DEPLOYMENT_AND_ROLLBACK.md", "finding": "Local-artifact Drive-independent streaming upload with SHA-256 verification passes controlled tests (test_factory10_completion.py); live authorized YouTube publication requires TLS fix, OAuth renewal, and operator consent (F10-008)."},
-        {"id": "K4", "weight": 1, "requirement": "Practical artifact selection and publication management.", "status": "UNVERIFIED", "evidence": "REGRESSION_RESULTS.md", "finding": "PublisherPanel unlocked local validated MP4s, readiness check, and pagination (50/page); live authenticated browser publish workflow pending (F10-008)."}
+        {"id": "K1", "weight": 2, "requirement": "Verified Drive delivery and upload-only recovery.", "status": "BLOCKED", "evidence": "DEPLOYMENT_AND_ROLLBACK.md", "finding": "Strict container TLS is restored; live Google OAuth check confirmed existing Drive refresh token is expired/revoked (invalid_grant). Operator OAuth renewal required (F10-008)."},
+        {"id": "K2", "weight": 2, "requirement": "Correct persistent channel authorization and policies.", "status": "UNVERIFIED", "evidence": "DEPLOYMENT_AND_ROLLBACK.md", "finding": "Both production channels (TheViceScope, Leonida Mayhem) and policies (public_allowed=true, automatic=false) persisted intact across upgrades and restarts, and Publish UI surfaces live invalid_grant diagnostics; post-renewal check pending (F10-008)."},
+        {"id": "K3", "weight": 2, "requirement": "Verified publication, scheduling and reconciliation.", "status": "BLOCKED", "evidence": "DEPLOYMENT_AND_ROLLBACK.md", "finding": "Local-artifact streaming + approval gate (409 on unapproved output) pass controlled and live API checks; live YouTube upload requires operator OAuth renewal and explicit upload consent (F10-008)."},
+        {"id": "K4", "weight": 1, "requirement": "Practical artifact selection and publication management.", "status": "UNVERIFIED", "evidence": "REGRESSION_RESULTS.md", "finding": "Live authenticated Publish tab (04-publisher.png) verified readiness checks, both channels, local option, and Europe/Kyiv schedule calendar; post-renewal queue/publish walkthrough pending (F10-008)."}
       ]
     },
     "L": {
       "name": "Security and release integrity",
       "weight": 3,
       "checks": [
-        {"id": "L1", "weight": 1, "requirement": "Security and secret-handling review.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "scripts/check-secrets.py passes (0 findings), live API enforces fail-closed 401 auth, diagnostics sanitize tokens/keys/headers, and TLS verification was never bypassed."},
-        {"id": "L2", "weight": 1, "requirement": "Verified backups and rollback.", "status": "UNVERIFIED", "evidence": "DEPLOYMENT_AND_ROLLBACK.md", "finding": "Online SQLite backup/restore (sha256 match, 38 jobs + 2 channels), rollback image tags, live upgrade, and restart recovery passed; 3x clean start-factory.ps1 -Rebuild launches remain blocked by host Avast TLS interception (F10-010)."},
-        {"id": "L3", "weight": 1, "requirement": "Canonical GitHub release candidate and reproducible deployment.", "status": "PASS", "evidence": "RELEASE_STATUS.md", "finding": "Single canonical branch codex/factory-10-rtx3050 integrates fdd33ab plus local/completion commits, live controller runs matching revision, and linked GitHub PR references #4."}
+        {"id": "L1", "weight": 1, "requirement": "Security and secret-handling review.", "status": "PASS", "evidence": "REGRESSION_RESULTS.md", "finding": "scripts/check-secrets.py passes (0 findings), verified host CA integrated without weakening TLS verification or committing PEMs, fail-closed 401 auth, and token-free diagnostics."},
+        {"id": "L2", "weight": 1, "requirement": "Verified backups and rollback.", "status": "UNVERIFIED", "evidence": "DEPLOYMENT_AND_ROLLBACK.md", "finding": "Clean from-scratch GPU Docker build succeeded (exit 0), online SQLite backup/restore + rollback tags + live restart verified; 3x consecutive start-factory.ps1 -Rebuild launches + live rollback rehearsal remain open (F10-010)."},
+        {"id": "L3", "weight": 1, "requirement": "Canonical GitHub release candidate and reproducible deployment.", "status": "PASS", "evidence": "RELEASE_STATUS.md", "finding": "Canonical branch codex/factory-10-rtx3050 synced to live controller and PR #5 updated."}
       ]
     }
   }

@@ -1,5 +1,11 @@
 # Factory 10 deployment and rollback evidence
 
+## Strict container CA trust store, clean GPU build & live OAuth verification (December 6, 2026)
+
+- **Avast Web/Mail Shield CA resolved safely (zero TLS bypass):** Verified Windows Root Store `Avast Web/Mail Shield Root` (`sha256: 80:AE:E1:63:72:10:2B:24:0A:97:8F:69:84:FA:1D:44:CB:31:7E:F2:8F:08:8F:C7:7D:41:6C:F3:38:99:45:B9`), exported public PEM to gitignored `secrets/certs/host-extra-ca.pem`, wired `deploy/factory.Dockerfile` (`update-ca-certificates` + `certifi` sync), `factory/tls.py`, and `scripts/start-factory.ps1`.
+- **Clean from-scratch GPU Docker build:** `docker compose -f docker-compose.yml -f compose.gpu.yml --profile controller build controller` exited `0` (`pip install` + SHA-256 verified NVIDIA CUDA/cuDNN wheels on attempt 1/5). Deployed `youtube-temka-controller:latest` alongside `factory10-ollama:0.40.16-refresh15`.
+- **Live Google OAuth diagnosis after TLS recovery:** Live strict-TLS calls to `oauth2.googleapis.com` confirmed Google rejects existing Testing-mode refresh tokens with `invalid_grant` for Google Drive, `TheViceScope`, and `Leonida Mayhem`. Both channels and policies (`public_allowed=true, automatic=false`) are preserved intact; operator OAuth re-consent is required before live Drive/YouTube checks (`F10-008`).
+
 ## Live 4 GiB target upgrade, backup/restore, and restart recovery (December 5, 2026)
 
 1. **Pre-integration Git & SQLite checkpoint:** Created local backup branch `backup/pre-factory10-canonical-20261205` at `17d7faed251beb59d2f7d067af3631bd1a1d5835` and ran an online SQLite backup inside `youtube-temka-controller-1` to `/data/backups/jobs-pre-factory10-canonical-20261205-210317.sqlite3` (`1,814,528` bytes, `sha256: 86c2b9a88e087a7812481aa9b2cea69973c36a1158fa16d9326fdcbd7a9d9cc1`, `PRAGMA integrity_check = ok`, 38 historical jobs, 2 configured channels: `TheViceScope` and `Leonida Mayhem`). Verified isolated restore of the backup with identical SHA-256 and intact tables.

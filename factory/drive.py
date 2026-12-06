@@ -39,9 +39,9 @@ class OAuthRefreshError(ValueError):
 
 class Drive:
     def __init__(self,token_file=None):
+        from .tls import httpx_verify
         self.tokens=None
-        trust_bundle=Path('/run/secrets/google-ca-bundle.pem')
-        verify=str(trust_bundle) if trust_bundle.is_file() else True
+        verify=httpx_verify()
         legacy_client=os.environ.get('DRIVE_OAUTH_CLIENT_FILE','')
         legacy_token=os.environ.get('DRIVE_OAUTH_TOKEN_FILE','')
         if token_file is None and legacy_client and legacy_token:
@@ -55,18 +55,40 @@ class Drive:
                 raise ValueError('Existing Drive token/client pair or scope does not match; original files were preserved')
             self.client=httpx.Client(timeout=90,trust_env=False,verify=verify)
             self.tokens=AccessTokens(self.client,oauth,refresh['refresh_token'])
-            try:
-                self.client.headers['Authorization']='Bearer '+self.tokens.get()
-            except Exception:
-                self.client.close()
-                raise ValueError('Existing Drive refresh authorization could not be verified; check connectivity and consent status') from None
-            return
+            last_error=None
+            for attempt in range(3):
+                try:
+                    self.client.headers['Authorization']='Bearer '+self.tokens.get(refresh=attempt>0)
+                    return
+                except httpx.TransportError as error:
+                    last_error=error
+                    if attempt<2:
+                        time.sleep(0.5*(attempt+1))
+                except DriveError as error:
+                    self.client.close()
+                    if 'invalid_grant' in str(error) or error.code in ('oauth_refresh_rejected', 'oauth_reconnect_required'):
+                        raise ValueError('Drive OAuth refresh token expired or revoked (invalid_grant). Renew Drive authorization or switch to local export.') from None
+                    raise ValueError(f'Existing Drive refresh authorization failed ({error.code}); check connectivity and consent status') from None
+                except Exception:
+                    self.client.close()
+                    raise ValueError('Existing Drive refresh authorization could not be verified; check connectivity and consent status') from None
+            self.client.close()
+            raise ValueError('Existing Drive refresh authorization could not reach Google after retries; check connectivity and TLS trust') from last_error
         path=token_file or os.environ.get('DRIVE_TOKEN_FILE','')
         if not path or not Path(path).is_file():
             raise ValueError('Drive OAuth missing. Set DRIVE_TOKEN_FILE to the existing authorized-user JSON; mount it read-only. Existing credentials have not been changed.')
         self.secret=json.loads(Path(path).read_text(encoding='utf-8-sig'))
         self.client=httpx.Client(timeout=90,trust_env=False,verify=verify)
-        response=self.client.post('https://oauth2.googleapis.com/token',data={'client_id':self.secret['client_id'],'client_secret':self.secret['client_secret'],'refresh_token':self.secret['refresh_token'],'grant_type':'refresh_token'})
+        response=None
+        for attempt in range(3):
+            try:
+                response=self.client.post('https://oauth2.googleapis.com/token',data={'client_id':self.secret['client_id'],'client_secret':self.secret['client_secret'],'refresh_token':self.secret['refresh_token'],'grant_type':'refresh_token'})
+                break
+            except httpx.TransportError:
+                if attempt==2:
+                    self.client.close()
+                    raise
+                time.sleep(0.5*(attempt+1))
         if response.status_code!=200:
             self.client.close()
             raise OAuthRefreshError(response)

@@ -362,8 +362,17 @@ def preflight_job(body: JobRequest):
         audio=min(audio,body.maximum*body.count)
     target=body.target_duration or (900 if body.workflow=='compilation' else body.maximum*body.count)
     drive_check = {'requested': bool(body.save_drive), 'configured': drive_is_configured(), 'local_export_available': True}
-    if body.save_drive and not drive_check['configured']:
-        drive_check['warning'] = 'Google Drive credentials are not configured; switch to Local Export or mount Drive credentials.'
+    if body.save_drive:
+        if not drive_check['configured']:
+            drive_check['warning'] = 'Google Drive credentials are not configured; switch to Local Export or mount Drive credentials.'
+        else:
+            from . import delivery
+            try:
+                delivery.preflight()
+                drive_check['authorized'] = True
+            except delivery.DeliveryError as error:
+                drive_check['authorized'] = False
+                drive_check['warning'] = str(error)
     return {'sources':checked,'ready':all('error' not in item for item in checked),
             'shorts_max_seconds':config.SHORTS_MAX_SECONDS,
             'drive':drive_check,
